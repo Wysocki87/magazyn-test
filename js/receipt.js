@@ -1,0 +1,337 @@
+import { state } from './state.js';
+import { db, ref, push } from './firebase.js';
+import { escapeHtml, rotateImageFile, mapCategoryFromOff } from './utils.js';
+import { renderDictSelects } from './settings.js';
+import { scanReceiptItemExpiryFile } from './ocr-date.js';
+
+let receiptQrCode = null;
+
+export function openReceiptModal() {
+  renderDictSelects();
+  document.getElementById('receiptProgressWrap').classList.add('hidden');
+  document.getElementById('receiptResultsWrap').classList.toggle('hidden', state.parsedReceiptItems.length === 0);
+  document.getElementById('receiptModal').classList.remove('hidden');
+}
+
+export function closeReceiptModal() {
+  stopReceiptScanner();
+  document.getElementById('receiptModal').classList.add('hidden');
+}
+
+export function cancelAndClearReceipt() {
+  stopReceiptScanner();
+  state.parsedReceiptItems = [];
+  document.getElementById('receiptItemsList').innerHTML = '';
+  document.getElementById('receiptResultsWrap').classList.add('hidden');
+  document.getElementById('receiptProgressWrap').classList.add('hidden');
+  document.getElementById('receiptFileInput').value = '';
+  document.getElementById('receiptModal').classList.add('hidden');
+}
+
+export function applyDefaultLocationToAllReceiptItems() {
+  const defLoc = document.getElementById('receiptDefaultLocation').value;
+  state.parsedReceiptItems.forEach(item => { item.location = defLoc; });
+  renderReceiptItems();
+}
+
+function addOrMergeReceiptItem(map, result, rawName, qty, unit) {
+  const cleanName = rawName.replace(/\s+/g, ' ').trim();
+  if (cleanName.length < 2) return;
+
+  const key = `${cleanName.toLowerCase()}__${unit}`;
+  if (map.has(key)) {
+    map.get(key).quantity = Number((map.get(key).quantity + qty).toFixed(3));
+  } else {
+    const itemObj = {
+      checked: true,
+      name: cleanName.charAt(0).toUpperCase() + cleanName.slice(1),
+      quantity: Number(qty.toFixed(3)),
+      unit,
+      category: mapCategoryFromOff('', cleanName, state.categories),
+      location: document.getElementById('receiptDefaultLocation').value || '',
+      expiryDate: '',
+      barcode: '',
+      scanNote: ''
+    };
+    map.set(key, itemObj);
+    result.push(itemObj);
+  }
+}
+
+export function parseReceiptText(rawText) {
+  const allLines = rawText
+    .split('\n')
+    .map(l => l.trim())
+    .filter(l => l.length >= 2);
+
+  const footerStopRegex = /^(ptu\s*[a-e]\b|kwota\s*[a-e]\b|sprzeda[żz]\s*opodatk|suma\b|razem\b|opakowania\s*zwrotne|kaucja\b|p[łl]atno[śs][ćc]\b|karta\s*p[łl]atn|got[óo]wka\b|reszta\b|z\s*lidl\s*plus\s*zaoszcz|wykorzystane\s*kupony|oferty\s*lidl\s*plus|miejsce\s*zakupu|aby\s*zwr[óo]ci[ćc]|dzi[ęe]kujemy)/i;
+  const ignoreLineRegex = /(adres\s*siedziby|siedziby:|sp\.\s*z\s*o\.?o|z\s*o\.?o\.?\s*sp\.?\s*k|sp\.?\s*k\.?|nr\s*rej:|bdo\b|\bnip\b|\bul\.|\bal\.|\b\d{2}-\d{3}\b|^\d{4}-\d{2}-\d{2}|^\d{2}:\d{2}|lidl\s*plus\s*kupon|lidl\s*plus\s*oferta|taniej\s*za\b|\d+\s*%\s*taniej|rabat|upust|oszcz[ęe]dz)/i;
+  const priceQtyLineRegex = /^(\d+(?:[.,]\d+)?)\s*(kg|g|l|szt\.?|op\.?)?\s*[x*×]\s*(\d+(?:[.,]\d+)?)\s+(\d+(?:[.,]\d{2}))\s*([A-Ea-e])?$/;
+  const singleLinePriceRegex = /^(.+?)\s+(\d+(?:[.,]\d+)?)\s*(kg|g|l|szt\.?|op\.?)?\s*[x*×]\s*\d+(?:[.,]\d+)?\s+\d+[.,]\d{2}\s*[A-Ea-e]?$/;
+
+  const result = [];
+  const map = new Map();
+  let lastValidName = '';
+
+  for (let i = 0; i < allLines.length; i++) {
+    const line = allLines[i];
+    if (result.length > 0 && footerStopRegex.test(line)) break;
+    if (ignoreLineRegex.test(line) || footerStopRegex.test(line)) {
+      lastValidName = '';
+      continue;
+    }
+    if (/^[-–—]\s*\d+[.,]\d{2}$/.test(line)) continue;
+
+    const pqMatch = line.match(priceQtyLineRegex);
+    if (pqMatch && lastValidName) {
+      const qty = parseFloat(pqMatch[1].replace(',', '.')) || 1;
+      const rawUnit = (pqMatch[2] || 'szt').toLowerCase().replace('.', '');
+      const unit = ['kg', 'g', 'l', 'op', 'szt'].includes(rawUnit) ? rawUnit : 'szt';
+      addOrMergeReceiptItem(map, result, lastValidName, qty, unit);
+      lastValidName = '';
+      continue;
+    }
+
+    const slMatch = line.match(singleLinePriceRegex);
+    if (slMatch) {
+      const namePart = slMatch[1].trim();
+      const qty = parseFloat(slMatch[2].replace(',', '.')) || 1;
+      const rawUnit = (slMatch[3] || 'szt').toLowerCase().replace('.', '');
+      const unit = ['kg', 'g', 'l', 'op', 'szt'].includes(rawUnit) ? rawUnit : 'szt';
+      if (!ignoreLineRegex.test(namePart) && namePart.length >= 3) {
+        addOrMergeReceiptItem(map, result, namePart, qty, unit);
+        lastValidName = '';
+        continue;
+      }
+    }
+
+    const lettersCount = (line.match(/[a-ząćęłńóśźżA-ZĄĆĘŁŃÓŚŹŻ]/g) || []).length;
+    if (lettersCount >= 3) lastValidName = line;
+  }
+
+  return result;
+}
+
+export async function processReceiptImage(event) {
+  const file = event.target.files?.[0];
+  if (!file) return;
+
+  const wrap = document.getElementById('receiptProgressWrap');
+  const statusText = document.getElementById('receiptStatusText');
+  const percentText = document.getElementById('receiptPercent');
+  const bar = document.getElementById('receiptProgressBar');
+
+  wrap.classList.remove('hidden');
+  bar.style.width = '0%';
+  statusText.textContent = 'Ładowanie modelu języka polskiego...';
+  percentText.textContent = '0%';
+
+  try {
+    const result = await Tesseract.recognize(file, 'pol', {
+      logger: m => {
+        if (m.status === 'recognizing text') {
+          const p = Math.round((m.progress || 0) * 100);
+          statusText.textContent = 'Odczytuję pozycje z paragonu...';
+          percentText.textContent = `${p}%`;
+          bar.style.width = `${p}%`;
+        }
+      }
+    });
+
+    state.parsedReceiptItems = parseReceiptText(result.data.text || '');
+    statusText.textContent = state.parsedReceiptItems.length === 0
+      ? 'Nie wykryto produktów. Możesz dodać je ręcznie poniżej.'
+      : `Rozpoznano ${state.parsedReceiptItems.length} pozycji!`;
+    renderReceiptItems();
+    document.getElementById('receiptResultsWrap').classList.remove('hidden');
+  } catch (err) {
+    statusText.textContent = 'Błąd OCR: ' + err.message;
+  } finally {
+    event.target.value = '';
+  }
+}
+
+export function adjustReceiptQty(idx, delta) {
+  const item = state.parsedReceiptItems[idx];
+  if (!item) return;
+  item.quantity = Math.max(0, Number(((Number(item.quantity) || 0) + delta).toFixed(3)));
+  renderReceiptItems();
+}
+
+export function startReceiptBarcodeScanner(idx) {
+  const item = state.parsedReceiptItems[idx];
+  if (!item) return;
+  stopReceiptScanner();
+  const wrap = document.getElementById('receiptScannerContainer');
+  document.getElementById('receiptScannerTitle').textContent = `Skanujesz kod dla: ${item.name}`;
+  wrap.classList.remove('hidden');
+
+  receiptQrCode = new Html5Qrcode("receiptReader");
+  receiptQrCode.start(
+    { facingMode: "environment" },
+    { fps: 10, qrbox: { width: 250, height: 150 } },
+    (decodedText) => {
+      stopReceiptScanner();
+      item.barcode = decodedText;
+      item.scanNote = `Zeskanowano: ${decodedText}`;
+      renderReceiptItems();
+    },
+    () => {}
+  ).catch(() => {
+    stopReceiptScanner();
+    item.scanNote = "Brak dostępu do kamery (wymagane HTTPS).";
+    renderReceiptItems();
+  });
+}
+
+export function stopReceiptScanner() {
+  if (receiptQrCode && receiptQrCode.isScanning) {
+    receiptQrCode.stop().then(() => {
+      document.getElementById('receiptScannerContainer').classList.add('hidden');
+    }).catch(() => {});
+  } else {
+    document.getElementById('receiptScannerContainer').classList.add('hidden');
+  }
+}
+
+export async function scanReceiptItemBarcodeFile(event, idx) {
+  const file = event.target.files?.[0];
+  const item = state.parsedReceiptItems[idx];
+  if (!file || !item) return;
+
+  stopReceiptScanner();
+  item.scanNote = "Odczytuję kod ze zdjęcia...";
+  renderReceiptItems();
+
+  const angles = [0, 180, 90, 270];
+  let foundCode = null;
+  for (const angle of angles) {
+    try {
+      const testFile = angle === 0 ? file : await rotateImageFile(file, angle);
+      const fileScanner = new Html5Qrcode("fileReaderTemp");
+      const decodedText = await fileScanner.scanFile(testFile, false);
+      fileScanner.clear();
+      if (decodedText) { foundCode = decodedText; break; }
+    } catch {}
+  }
+
+  if (foundCode) {
+    item.barcode = foundCode;
+    item.scanNote = `Odczytano kod: ${foundCode}`;
+  } else {
+    item.scanNote = "Nie znaleziono kodu na zdjęciu.";
+  }
+  renderReceiptItems();
+  event.target.value = '';
+}
+
+export function scanReceiptItemExpiry(event, idx) {
+  scanReceiptItemExpiryFile(event, idx, renderReceiptItems);
+}
+
+export function renderReceiptItems() {
+  const container = document.getElementById('receiptItemsList');
+  const catOpts = (selected) => `<option value="">Kategoria...</option>` +
+    state.categories.map(c => `<option value="${escapeHtml(c.name)}" ${c.name === selected ? 'selected' : ''}>${escapeHtml(c.name)}</option>`).join('');
+  const locOpts = (selected) => `<option value="">Lokalizacja...</option>` +
+    state.locations.map(l => `<option value="${escapeHtml(l.name)}" ${l.name === selected ? 'selected' : ''}>${escapeHtml(l.name)}</option>`).join('');
+
+  container.innerHTML = state.parsedReceiptItems.map((item, idx) => `
+    <div class="bg-slate-50 border border-slate-200 rounded-xl p-2.5 space-y-2 text-xs">
+      <div class="flex items-center gap-1.5">
+        <input type="checkbox" ${item.checked ? 'checked' : ''} onchange="state.parsedReceiptItems[${idx}].checked = this.checked" class="w-4 h-4 accent-emerald-600 shrink-0" />
+        <input type="text" value="${escapeHtml(item.name)}" placeholder="Nazwa produktu"
+          onchange="state.parsedReceiptItems[${idx}].name = this.value"
+          class="flex-1 min-w-0 p-1.5 border rounded-lg bg-white font-semibold text-slate-800" />
+        <button type="button" onclick="state.parsedReceiptItems.splice(${idx}, 1); renderReceiptItems();" class="text-red-500 hover:text-red-700 p-1 shrink-0" title="Usuń pozycję">
+          <i class="fa-solid fa-trash"></i>
+        </button>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-1.5">
+        <div class="flex items-center">
+          <button type="button" onclick="adjustReceiptQty(${idx}, -1)" class="px-2 py-1 bg-slate-200 hover:bg-slate-300 rounded-l-lg font-bold border border-r-0 border-slate-300">-</button>
+          <input type="number" step="0.001" value="${item.quantity}"
+            onchange="state.parsedReceiptItems[${idx}].quantity = Number(this.value)"
+            class="w-14 p-1 border border-slate-300 bg-white text-center font-bold" />
+          <button type="button" onclick="adjustReceiptQty(${idx}, 1)" class="px-2 py-1 bg-slate-200 hover:bg-slate-300 rounded-r-lg font-bold border border-l-0 border-slate-300">+</button>
+        </div>
+        <select onchange="state.parsedReceiptItems[${idx}].unit = this.value" class="p-1 border rounded-lg bg-white">
+          ${['szt', 'kg', 'g', 'l', 'op'].map(u => `<option value="${u}" ${item.unit === u ? 'selected' : ''}>${u}</option>`).join('')}
+        </select>
+        <div class="flex-1 min-w-[140px] flex gap-1">
+          <input type="date" value="${escapeHtml(item.expiryDate || '')}"
+            onchange="state.parsedReceiptItems[${idx}].expiryDate = this.value"
+            class="flex-1 min-w-0 p-1 border rounded-lg bg-white" title="Data przydatności" />
+          <label class="bg-slate-700 hover:bg-slate-900 text-white px-2 py-1 rounded-lg cursor-pointer shrink-0 flex items-center justify-center" title="Skanuj datę ważności aparatem">
+            <i class="fa-solid fa-camera text-[11px]"></i>
+            <input type="file" accept="image/*" capture="environment" onchange="scanReceiptItemExpiry(event, ${idx})" class="hidden" />
+          </label>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-2 gap-1.5">
+        <select onchange="state.parsedReceiptItems[${idx}].location = this.value" class="p-1.5 border rounded-lg bg-white">
+          ${locOpts(item.location)}
+        </select>
+        <select onchange="state.parsedReceiptItems[${idx}].category = this.value" class="p-1.5 border rounded-lg bg-white">
+          ${catOpts(item.category)}
+        </select>
+      </div>
+
+      <div class="space-y-1">
+        <div class="flex items-center gap-1">
+          <input type="text" value="${escapeHtml(item.barcode || '')}" placeholder="Kod kreskowy EAN (opcjonalnie)"
+            onchange="state.parsedReceiptItems[${idx}].barcode = this.value.trim()"
+            class="flex-1 min-w-0 p-1.5 border rounded-lg bg-white font-mono text-[11px]" />
+          <button type="button" onclick="startReceiptBarcodeScanner(${idx})" class="bg-slate-800 hover:bg-slate-900 text-white px-2.5 py-1.5 rounded-lg shrink-0" title="Skanuj kod aparatem">
+            <i class="fa-solid fa-barcode"></i>
+          </button>
+          <label class="bg-indigo-600 hover:bg-indigo-700 text-white px-2.5 py-1.5 rounded-lg cursor-pointer shrink-0 flex items-center justify-center" title="Wczytaj kod ze zdjęcia">
+            <i class="fa-solid fa-image"></i>
+            <input type="file" accept="image/*" onchange="scanReceiptItemBarcodeFile(event, ${idx})" class="hidden" />
+          </label>
+        </div>
+        ${item.scanNote ? `<p class="text-[10px] text-emerald-700">${escapeHtml(item.scanNote)}</p>` : ''}
+      </div>
+    </div>
+  `).join('');
+}
+
+export function addEmptyReceiptItem() {
+  state.parsedReceiptItems.push({
+    checked: true,
+    name: 'Nowy produkt',
+    quantity: 1,
+    unit: 'szt',
+    category: '',
+    location: document.getElementById('receiptDefaultLocation').value || '',
+    expiryDate: '',
+    barcode: '',
+    scanNote: ''
+  });
+  renderReceiptItems();
+}
+
+export async function saveReceiptItemsToFirebase() {
+  const toSave = state.parsedReceiptItems.filter(i => i.checked && i.name.trim());
+  if (toSave.length === 0) return alert('Zaznacz przynajmniej jedną pozycję.');
+  const defaultLoc = document.getElementById('receiptDefaultLocation').value || '';
+  const todayStr = new Date().toISOString().split('T')[0];
+
+  await Promise.all(toSave.map(item => push(ref(db, 'products'), {
+    barcode: (item.barcode || '').trim(),
+    name: item.name.trim(),
+    variant: '',
+    category: item.category || mapCategoryFromOff('', item.name, state.categories),
+    location: item.location || defaultLoc,
+    quantity: Number(item.quantity) || 1,
+    unit: item.unit || 'szt',
+    minStock: 1,
+    expiryDate: item.expiryDate || '',
+    addedDate: todayStr
+  })));
+
+  cancelAndClearReceipt();
+  alert(`Dodano ${toSave.length} produktów do magazynu!`);
+}
