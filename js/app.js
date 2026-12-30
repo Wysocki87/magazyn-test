@@ -5,7 +5,10 @@ import {
   onAuthStateChanged, signInWithEmailAndPassword, signInAnonymously
 } from './firebase.js';
 import { scanExpiryDateForModal } from './ocr-date.js';
-import { lookupOpenFoodFacts, scanBarcodeFromFile, startScanner, stopScanner } from './scanner.js';
+import {
+  lookupOpenFoodFacts, scanBarcodeFromFile,
+  startScanner, captureBarcodeSnapshot, stopScanner
+} from './scanner.js';
 import {
   openReceiptModal, closeReceiptModal, cancelAndClearReceipt,
   applyDefaultLocationToAllReceiptItems, processReceiptImage,
@@ -34,7 +37,8 @@ Object.assign(window, {
   state,
   registerUser, logoutUser,
   scanExpiryDateForModal,
-  lookupOpenFoodFacts, scanBarcodeFromFile, startScanner, stopScanner,
+  lookupOpenFoodFacts, scanBarcodeFromFile,
+  startScanner, captureBarcodeSnapshot, stopScanner,
   openReceiptModal, closeReceiptModal, cancelAndClearReceipt,
   applyDefaultLocationToAllReceiptItems, processReceiptImage,
   onReceiptVariantInput, pickReceiptVariantSuggestion, hideReceiptVariantSuggestions,
