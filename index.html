@@ -6,6 +6,7 @@
   <title>Domowy Magazyn</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://unpkg.com/html5-qrcode" type="text/javascript"></script>
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css" />
 </head>
 <body class="bg-slate-100 text-slate-800 pb-24">
@@ -16,11 +17,14 @@
       <h1 class="text-lg sm:text-xl font-bold truncate">
         <i class="fa-solid fa-boxes-stacked mr-2"></i>Domowy Magazyn
       </h1>
-      <div class="flex items-center gap-2">
+      <div class="flex items-center gap-1.5 sm:gap-2">
         <button id="logoutBtn" onclick="logoutUser()" class="hidden bg-emerald-700 hover:bg-red-600 text-white px-2.5 py-1.5 rounded-lg text-sm shadow" title="Wyloguj">
           <i class="fa-solid fa-right-from-bracket"></i>
         </button>
-        <button onclick="openSettingsModal()" class="bg-emerald-700 hover:bg-emerald-800 text-white px-3 py-1.5 rounded-lg text-sm shadow" title="Ustawienia Firebase, Kopia zapasowa, Lokalizacje i Kategorie">
+        <button onclick="openReceiptModal()" class="bg-emerald-700 hover:bg-emerald-800 text-white px-2.5 py-1.5 rounded-lg text-sm shadow" title="Dodaj produkty z paragonu">
+          <i class="fa-solid fa-receipt"></i>
+        </button>
+        <button onclick="openSettingsModal()" class="bg-emerald-700 hover:bg-emerald-800 text-white px-2.5 py-1.5 rounded-lg text-sm shadow" title="Ustawienia">
           <i class="fa-solid fa-gear"></i>
         </button>
         <button onclick="openModal()" class="bg-white text-emerald-700 px-3 py-1.5 rounded-lg font-semibold text-sm shadow hover:bg-emerald-50">
@@ -53,9 +57,9 @@
           <button type="button" onclick="registerUser()" class="px-3 py-2.5 bg-slate-200 hover:bg-slate-300 text-slate-800 rounded-lg font-semibold text-sm">Utwórz konto</button>
         </div>
       </form>
-      <button onclick="openSettingsModal()" class="w-full text-center text-xs text-slate-500 hover:text-emerald-700 underline pt-1">
+      <a href="dbconfig.html" class="block w-full text-center text-xs text-slate-500 hover:text-emerald-700 underline pt-1">
         Zmień adres lub tryb połączenia Firebase
-      </button>
+      </a>
     </div>
   </div>
 
@@ -105,6 +109,66 @@
     </main>
   </div>
 
+  <!-- Modal Skanowania Paragonu (OCR) -->
+  <div id="receiptModal" class="fixed inset-0 bg-black/50 hidden z-50 flex items-center justify-center p-2 sm:p-3">
+    <div class="bg-white rounded-xl w-full max-w-xl max-h-[94vh] overflow-y-auto p-4 sm:p-5 shadow-2xl space-y-3">
+      <div class="flex justify-between items-center">
+        <h2 class="text-lg font-bold"><i class="fa-solid fa-receipt mr-2 text-emerald-600"></i>Skanuj paragon</h2>
+        <button onclick="closeReceiptModal()" class="text-slate-400 hover:text-slate-700 text-xl"><i class="fa-solid fa-xmark"></i></button>
+      </div>
+
+      <p class="text-xs text-slate-500">
+        Wybierz wyraźne zdjęcie paragonu. Odczyt (OCR) odbywa się lokalnie w Twojej przeglądarce.
+      </p>
+
+      <label class="w-full py-3 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-semibold text-sm flex items-center justify-center gap-2 cursor-pointer shadow">
+        <i class="fa-solid fa-camera"></i>Wybierz lub zrób zdjęcie paragonu
+        <input id="receiptFileInput" type="file" accept="image/*" onchange="processReceiptImage(event)" class="hidden" />
+      </label>
+
+      <!-- Skaner kodów kreskowych dla pozycji z paragonu -->
+      <div id="receiptScannerContainer" class="hidden border border-slate-300 rounded-xl p-2 bg-slate-50 space-y-2">
+        <div class="flex justify-between items-center text-xs font-semibold text-slate-700 px-1">
+          <span id="receiptScannerTitle">Skanowanie kodu dla pozycji...</span>
+          <button type="button" onclick="stopReceiptScanner()" class="text-red-600 hover:underline">Zamknij</button>
+        </div>
+        <div id="receiptReader" class="w-full rounded-lg overflow-hidden border"></div>
+      </div>
+
+      <!-- Pasek postępu OCR -->
+      <div id="receiptProgressWrap" class="hidden space-y-1">
+        <div class="flex justify-between text-xs text-slate-600">
+          <span id="receiptStatusText">Inicjalizacja OCR...</span>
+          <span id="receiptPercent">0%</span>
+        </div>
+        <div class="w-full bg-slate-200 rounded-full h-2 overflow-hidden">
+          <div id="receiptProgressBar" class="bg-emerald-600 h-2 rounded-full transition-all duration-200" style="width: 0%"></div>
+        </div>
+      </div>
+
+      <!-- Wyniki rozpoznawania -->
+      <div id="receiptResultsWrap" class="hidden space-y-3 pt-2 border-t">
+        <div class="flex items-center justify-between gap-2 bg-slate-50 p-2 rounded-lg border">
+          <label class="text-xs font-semibold text-slate-600 shrink-0">Ustaw wszystkim lokalizację:</label>
+          <select id="receiptDefaultLocation" onchange="applyDefaultLocationToAllReceiptItems()" class="flex-1 p-1.5 border rounded-lg text-xs bg-white"></select>
+        </div>
+
+        <div id="receiptItemsList" class="space-y-2.5 max-h-[52vh] overflow-y-auto pr-1"></div>
+
+        <button type="button" onclick="addEmptyReceiptItem()" class="w-full py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-semibold">
+          <i class="fa-solid fa-plus mr-1"></i>Dodaj pozycję ręcznie
+        </button>
+
+        <div class="flex gap-2 pt-2">
+          <button type="button" onclick="saveReceiptItemsToFirebase()" class="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white py-2.5 rounded-lg font-bold text-sm">
+            Zapisz zaznaczone w magazynie
+          </button>
+          <button type="button" onclick="closeReceiptModal()" class="px-4 py-2.5 bg-slate-200 rounded-lg font-semibold text-sm">Anuluj</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- Modal Dodawania / Edycji Produktu -->
   <div id="productModal" class="fixed inset-0 bg-black/50 hidden z-50 flex items-center justify-center p-3">
     <div class="bg-white rounded-xl w-full max-w-md max-h-[92vh] overflow-y-auto p-5 shadow-2xl">
@@ -119,7 +183,6 @@
         <button onclick="stopScanner()" class="mt-2 w-full py-1.5 bg-red-100 text-red-700 rounded-lg text-sm font-semibold">Zamknij kamerę</button>
       </div>
 
-      <!-- Ukryty kontener dla skanowania z pliku -->
       <div id="fileReaderTemp" class="hidden"></div>
 
       <form id="productForm" class="space-y-3">
@@ -136,7 +199,7 @@
               <i class="fa-solid fa-image"></i>
               <input id="barcodeFileInput" type="file" accept="image/*" onchange="scanBarcodeFromFile(event)" class="hidden" />
             </label>
-            <button type="button" onclick="lookupOpenFoodFacts()" class="bg-blue-600 hover:bg-blue-700 text-white px-2.5 rounded-lg text-xs font-semibold" title="Szukaj w bazie domowej i Open Food Facts">
+            <button type="button" onclick="lookupOpenFoodFacts()" class="bg-blue-600 hover:bg-blue-700 text-white px-2.5 rounded-lg text-xs font-semibold" title="Szukaj w bazach">
               Szukaj
             </button>
           </div>
@@ -217,44 +280,7 @@
         <button onclick="closeSettingsModal()" class="text-slate-400 hover:text-slate-700 text-xl"><i class="fa-solid fa-xmark"></i></button>
       </div>
 
-      <!-- Sekcja Firebase -->
-      <div class="mb-4 bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-2.5">
-        <h3 class="font-bold text-sm text-slate-700 flex items-center gap-1.5">
-          <i class="fa-solid fa-database text-amber-500"></i>Połączenie z Firebase
-        </h3>
-
-        <div>
-          <label class="text-[11px] font-semibold text-slate-600">Adres bazy (Database URL)</label>
-          <input id="cfgDbUrl" type="url" placeholder="https://twoj-projekt-default-rtdb.europe-west1.firebasedatabase.app/"
-            class="w-full p-2 border rounded-lg text-xs bg-white mt-0.5" />
-        </div>
-
-        <div>
-          <label class="text-[11px] font-semibold text-slate-600">Sposób logowania</label>
-          <select id="cfgAuthMode" onchange="toggleCfgApiKey()" class="w-full p-2 border rounded-lg text-xs bg-white mt-0.5">
-            <option value="public">Publiczny (bez logowania)</option>
-            <option value="email">E-mail i hasło (Firebase Auth)</option>
-            <option value="anonymous">Anonimowe (Anonymous Auth)</option>
-          </select>
-        </div>
-
-        <div id="cfgApiKeyWrap" class="hidden">
-          <label class="text-[11px] font-semibold text-slate-600">Web API Key (wymagane do logowania)</label>
-          <input id="cfgApiKey" type="text" placeholder="AIzaSy..." class="w-full p-2 border rounded-lg text-xs bg-white mt-0.5" />
-          <p class="text-[10px] text-slate-500 mt-1">Znajdziesz w Firebase Console → Ustawienia projektu → Ogólne.</p>
-        </div>
-
-        <div class="flex gap-2 pt-1">
-          <button type="button" onclick="saveFirebaseConfig()" class="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white py-1.5 rounded-lg text-xs font-semibold">
-            Zapisz i połącz ponownie
-          </button>
-          <button type="button" onclick="resetFirebaseConfig()" class="px-3 py-1.5 bg-slate-200 hover:bg-slate-300 text-slate-700 rounded-lg text-xs font-semibold">
-            Domyślne
-          </button>
-        </div>
-      </div>
-
-      <!-- Sekcja Kopia zapasowa (JSON) -->
+      <!-- 1. Kopia zapasowa (JSON) -->
       <div class="mb-6 bg-blue-50/60 border border-blue-200 rounded-xl p-3.5 space-y-2">
         <h3 class="font-bold text-sm text-slate-700 flex items-center gap-1.5">
           <i class="fa-solid fa-file-export text-blue-600"></i>Kopia zapasowa (JSON)
@@ -271,7 +297,7 @@
         <p id="backupStatus" class="text-[11px] text-slate-500 hidden"></p>
       </div>
 
-      <!-- Sekcja Lokalizacje -->
+      <!-- 2. Lokalizacje -->
       <div class="mb-6">
         <h3 class="font-bold text-sm text-slate-700 mb-2">Lokalizacje przechowywania</h3>
         <div class="flex gap-2 mb-2">
@@ -281,14 +307,27 @@
         <div id="locationsList" class="space-y-1.5"></div>
       </div>
 
-      <!-- Sekcja Kategorie -->
-      <div>
+      <!-- 3. Kategorie -->
+      <div class="mb-6">
         <h3 class="font-bold text-sm text-slate-700 mb-2">Kategorie / Typy produktów</h3>
         <div class="flex gap-2 mb-2">
           <input id="newCategoryInput" type="text" placeholder="Nowa kategoria..." class="flex-1 p-2 border rounded-lg text-sm" />
           <button onclick="addDictItem('categories', 'newCategoryInput')" class="bg-emerald-600 text-white px-3 rounded-lg text-sm font-semibold">Dodaj</button>
         </div>
         <div id="categoriesList" class="space-y-1.5"></div>
+      </div>
+
+      <!-- 4. Połączenie z Firebase (link do dbconfig.html) -->
+      <div class="bg-slate-50 border border-slate-200 rounded-xl p-3.5 flex items-center justify-between gap-3">
+        <div class="min-w-0">
+          <h3 class="font-bold text-sm text-slate-700 flex items-center gap-1.5">
+            <i class="fa-solid fa-database text-amber-500"></i>Baza Firebase
+          </h3>
+          <p id="currentDbHint" class="text-[11px] text-slate-500 truncate mt-0.5"></p>
+        </div>
+        <a href="dbconfig.html" class="shrink-0 bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-2 rounded-lg text-xs font-semibold shadow">
+          Konfiguruj
+        </a>
       </div>
     </div>
   </div>
@@ -318,32 +357,7 @@
     }
 
     const activeCfg = loadFirebaseCfg();
-    document.getElementById('cfgDbUrl').value = activeCfg.databaseURL;
-    document.getElementById('cfgAuthMode').value = activeCfg.authMode;
-    document.getElementById('cfgApiKey').value = activeCfg.apiKey || '';
-
-    window.toggleCfgApiKey = () => {
-      const mode = document.getElementById('cfgAuthMode').value;
-      document.getElementById('cfgApiKeyWrap').classList.toggle('hidden', mode === 'public');
-    };
-    window.toggleCfgApiKey();
-
-    window.saveFirebaseConfig = () => {
-      const databaseURL = document.getElementById('cfgDbUrl').value.trim();
-      const authMode = document.getElementById('cfgAuthMode').value;
-      const apiKey = document.getElementById('cfgApiKey').value.trim();
-      if (!databaseURL) return alert("Podaj adres bazy Firebase (Database URL).");
-      if (authMode !== 'public' && !apiKey) return alert("Dla wybranego sposobu logowania podaj Web API Key.");
-      localStorage.setItem('magazyn_firebase_cfg', JSON.stringify({ databaseURL, authMode, apiKey }));
-      location.reload();
-    };
-
-    window.resetFirebaseConfig = () => {
-      if (confirm("Przywrócić domyślny adres bazy i tryb publiczny?")) {
-        localStorage.removeItem('magazyn_firebase_cfg');
-        location.reload();
-      }
-    };
+    document.getElementById('currentDbHint').textContent = activeCfg.databaseURL;
 
     const firebaseAppConfig = { databaseURL: activeCfg.databaseURL };
     if (activeCfg.apiKey) firebaseAppConfig.apiKey = activeCfg.apiKey;
@@ -360,9 +374,11 @@
     let expandedGroups = new Set();
     let lastShoppingGroups = [];
     let html5QrCode = null;
+    let receiptQrCode = null;
+    let parsedReceiptItems = [];
 
     const DEFAULT_LOCATIONS = ["Lodówka", "Szafa w przedpokoju", "Składzik", "Szafka przy lodówce", "Szafka nad zlewem", "Zamrażarka"];
-    const DEFAULT_CATEGORIES = ["Nabiał", "Mięso", "Warzywa", "Owoce", "Pieczywo", "Sypkie", "Konserwy", "Napoje", "Chemia"];
+    const DEFAULT_CATEGORIES = ["Nabiał", "Mięso", "Warzywa", "Owoce", "Pieczywo", "Sypkie", "Konserwy", "Napoje", "Chemia", "Kosmetyki", "Dla zwierząt"];
 
     function showBackupStatus(msg, isError = false) {
       const el = document.getElementById('backupStatus');
@@ -456,6 +472,7 @@
           .sort((a, b) => a.name.localeCompare(b.name, 'pl'));
         renderDictSelects();
         renderDictLists();
+        if (parsedReceiptItems.length > 0) renderReceiptItems();
       });
 
       onValue(ref(db, 'categories'), (snapshot) => {
@@ -465,6 +482,7 @@
           .sort((a, b) => a.name.localeCompare(b.name, 'pl'));
         renderDictSelects();
         renderDictLists();
+        if (parsedReceiptItems.length > 0) renderReceiptItems();
       });
     }
 
@@ -517,25 +535,31 @@
 
     window.logoutUser = async () => { if (auth) await signOut(auth); location.reload(); };
 
-    // Przyciski - / + w modalu dodawania/edycji
     window.adjustModalQty = (delta) => {
       const input = document.getElementById('quantity');
       const val = parseFloat(input.value) || 0;
-      const next = Math.max(0, Number((val + delta).toFixed(2)));
-      input.value = next;
+      input.value = Math.max(0, Number((val + delta).toFixed(2)));
     };
 
     function renderDictSelects() {
       const locSelect = document.getElementById('location');
       const catSelect = document.getElementById('category');
+      const recLocSelect = document.getElementById('receiptDefaultLocation');
       const curLoc = locSelect.value;
       const curCat = catSelect.value;
-      locSelect.innerHTML = `<option value="">-- Wybierz --</option>` +
+      const curRecLoc = recLocSelect.value;
+
+      const locOptions = `<option value="">-- Wybierz --</option>` +
         locations.map(l => `<option value="${escapeHtml(l.name)}">${escapeHtml(l.name)}</option>`).join('');
+
+      locSelect.innerHTML = locOptions;
+      recLocSelect.innerHTML = locOptions;
       catSelect.innerHTML = `<option value="">-- Wybierz --</option>` +
         categories.map(c => `<option value="${escapeHtml(c.name)}">${escapeHtml(c.name)}</option>`).join('');
+
       if (curLoc) locSelect.value = curLoc;
       if (curCat) catSelect.value = curCat;
+      if (curRecLoc) recLocSelect.value = curRecLoc;
     }
 
     function renderDictLists() {
@@ -583,6 +607,323 @@
 
     window.openSettingsModal = () => document.getElementById('settingsModal').classList.remove('hidden');
     window.closeSettingsModal = () => document.getElementById('settingsModal').classList.add('hidden');
+
+    // === SKANOWANIE PARAGONU (OCR) + KOD KRESKOWY DLA KAŻDEJ POZYCJI ===
+    window.openReceiptModal = () => {
+      renderDictSelects();
+      document.getElementById('receiptProgressWrap').classList.add('hidden');
+      document.getElementById('receiptResultsWrap').classList.toggle('hidden', parsedReceiptItems.length === 0);
+      document.getElementById('receiptModal').classList.remove('hidden');
+    };
+
+    window.closeReceiptModal = () => {
+      stopReceiptScanner();
+      document.getElementById('receiptModal').classList.add('hidden');
+    };
+
+    window.applyDefaultLocationToAllReceiptItems = () => {
+      const defLoc = document.getElementById('receiptDefaultLocation').value;
+      parsedReceiptItems.forEach(item => { item.location = defLoc; });
+      renderReceiptItems();
+    };
+
+    function parseReceiptText(rawText) {
+      const lines = rawText.split('\n').map(l => l.trim()).filter(l => l.length >= 2);
+      const ignoreWords = [
+        'paragon', 'fiskalny', 'nip', 'suma', 'ptu', 'vat', 'razem', 'rabat', 'gotówka',
+        'karta', 'reszta', 'sprzedaż', 'opodatkowana', 'kasjer', 'kasa', 'dziękujemy',
+        'zapraszamy', 'ul.', 'tel', 'data', 'godz', 'nr ', 'wydruk', 'bież', 'płatność',
+        'lidl', 'biedronka', 'kaufland', 'auchan', 'carrefour', 'żabka', 'netto', 'dino',
+        'numer transakcji', 'niefiskalny', 'sprzed.', 'podatek'
+      ];
+
+      const result = [];
+      const map = new Map();
+
+      for (const line of lines) {
+        const lower = line.toLowerCase();
+        if (ignoreWords.some(w => lower.includes(w))) continue;
+
+        const standaloneQtyMatch = line.match(/^(\d+(?:[.,]\d+)?)\s*(szt\.?|kg|g|l|op\.?|x|\*)\s*[x*]?\s*(\d+[.,]\d{2})?/i);
+        const lettersCount = (line.match(/[a-ząćęłńóśźżA-ZĄĆĘŁŃÓŚŹŻ]/g) || []).length;
+        if (standaloneQtyMatch && lettersCount <= 4 && result.length > 0) {
+          const lastItem = result[result.length - 1];
+          lastItem.quantity = parseFloat(standaloneQtyMatch[1].replace(',', '.')) || 1;
+          const uRaw = standaloneQtyMatch[2].toLowerCase().replace('.', '');
+          if (['kg', 'g', 'l', 'op', 'szt'].includes(uRaw)) lastItem.unit = uRaw;
+          continue;
+        }
+
+        if (lettersCount < 3) continue;
+
+        let qty = 1;
+        let unit = 'szt';
+        let cleanName = line;
+
+        const qtyMatch = line.match(/(\d+(?:[.,]\d+)?)\s*(x|\*|szt\.?|kg|g|l|op\.?)(?=\s|$|\d)/i);
+        if (qtyMatch) {
+          qty = parseFloat(qtyMatch[1].replace(',', '.')) || 1;
+          const u = qtyMatch[2].toLowerCase().replace('.', '');
+          if (['kg', 'g', 'l', 'op', 'szt'].includes(u)) unit = u;
+          cleanName = cleanName.replace(qtyMatch[0], ' ');
+        }
+
+        cleanName = cleanName
+          .replace(/\d+[.,]\d{2}\s*[A-Za-z]?$/g, '')
+          .replace(/\d+[.,]\d{2}/g, '')
+          .replace(/[^a-ząćęłńóśźżA-ZĄĆĘŁŃÓŚŹŻ0-9\s%.-]/g, ' ')
+          .replace(/\s+/g, ' ')
+          .trim();
+
+        if (cleanName.length < 3) continue;
+
+        const key = cleanName.toLowerCase();
+        if (map.has(key)) {
+          map.get(key).quantity = Number((map.get(key).quantity + qty).toFixed(2));
+        } else {
+          const itemObj = {
+            checked: true,
+            name: cleanName.charAt(0).toUpperCase() + cleanName.slice(1).toLowerCase(),
+            quantity: qty,
+            unit,
+            category: mapCategoryFromOff('', cleanName),
+            location: document.getElementById('receiptDefaultLocation').value || '',
+            expiryDate: '',
+            barcode: '',
+            scanNote: ''
+          };
+          map.set(key, itemObj);
+          result.push(itemObj);
+        }
+      }
+      return result;
+    }
+
+    window.processReceiptImage = async (event) => {
+      const file = event.target.files?.[0];
+      if (!file) return;
+
+      const wrap = document.getElementById('receiptProgressWrap');
+      const statusText = document.getElementById('receiptStatusText');
+      const percentText = document.getElementById('receiptPercent');
+      const bar = document.getElementById('receiptProgressBar');
+
+      wrap.classList.remove('hidden');
+      bar.style.width = '0%';
+      statusText.textContent = 'Ładowanie modelu języka polskiego...';
+      percentText.textContent = '0%';
+
+      try {
+        const result = await Tesseract.recognize(file, 'pol', {
+          logger: m => {
+            if (m.status === 'recognizing text') {
+              const p = Math.round((m.progress || 0) * 100);
+              statusText.textContent = 'Odczytuję pozycje z paragonu...';
+              percentText.textContent = `${p}%`;
+              bar.style.width = `${p}%`;
+            }
+          }
+        });
+
+        parsedReceiptItems = parseReceiptText(result.data.text || '');
+        statusText.textContent = parsedReceiptItems.length === 0
+          ? 'Nie wykryto produktów. Możesz dodać je ręcznie poniżej.'
+          : `Rozpoznano ${parsedReceiptItems.length} pozycji!`;
+        renderReceiptItems();
+        document.getElementById('receiptResultsWrap').classList.remove('hidden');
+      } catch (err) {
+        statusText.textContent = 'Błąd OCR: ' + err.message;
+      } finally {
+        event.target.value = '';
+      }
+    };
+
+    window.adjustReceiptQty = (idx, delta) => {
+      const item = parsedReceiptItems[idx];
+      if (!item) return;
+      item.quantity = Math.max(0, Number(((Number(item.quantity) || 0) + delta).toFixed(2)));
+      renderReceiptItems();
+    };
+
+    // Skanowanie kodu z aparatu dla konkretnej pozycji z paragonu
+    window.startReceiptBarcodeScanner = (idx) => {
+      const item = parsedReceiptItems[idx];
+      if (!item) return;
+      stopReceiptScanner();
+      const wrap = document.getElementById('receiptScannerContainer');
+      document.getElementById('receiptScannerTitle').textContent = `Skanujesz kod dla: ${item.name}`;
+      wrap.classList.remove('hidden');
+
+      receiptQrCode = new Html5Qrcode("receiptReader");
+      receiptQrCode.start(
+        { facingMode: "environment" },
+        { fps: 10, qrbox: { width: 250, height: 150 } },
+        (decodedText) => {
+          stopReceiptScanner();
+          item.barcode = decodedText;
+          item.scanNote = `Zeskanowano: ${decodedText}`;
+          renderReceiptItems();
+        },
+        () => {}
+      ).catch(() => {
+        stopReceiptScanner();
+        item.scanNote = "Brak dostępu do kamery (wymagane HTTPS).";
+        renderReceiptItems();
+      });
+    };
+
+    window.stopReceiptScanner = () => {
+      if (receiptQrCode && receiptQrCode.isScanning) {
+        receiptQrCode.stop().then(() => {
+          document.getElementById('receiptScannerContainer').classList.add('hidden');
+        }).catch(() => {});
+      } else {
+        document.getElementById('receiptScannerContainer').classList.add('hidden');
+      }
+    };
+
+    // Odczyt kodu ze zdjęcia z urządzenia dla konkretnej pozycji z paragonu
+    window.scanReceiptItemBarcodeFile = async (event, idx) => {
+      const file = event.target.files?.[0];
+      const item = parsedReceiptItems[idx];
+      if (!file || !item) return;
+
+      stopReceiptScanner();
+      item.scanNote = "Odczytuję kod ze zdjęcia...";
+      renderReceiptItems();
+
+      const angles = [0, 180, 90, 270];
+      let foundCode = null;
+      for (const angle of angles) {
+        try {
+          const testFile = angle === 0 ? file : await rotateImageFile(file, angle);
+          const fileScanner = new Html5Qrcode("fileReaderTemp");
+          const decodedText = await fileScanner.scanFile(testFile, false);
+          fileScanner.clear();
+          if (decodedText) { foundCode = decodedText; break; }
+        } catch {}
+      }
+
+      if (foundCode) {
+        item.barcode = foundCode;
+        item.scanNote = `Odczytano kod: ${foundCode}`;
+      } else {
+        item.scanNote = "Nie znaleziono kodu na zdjęciu.";
+      }
+      renderReceiptItems();
+      event.target.value = '';
+    };
+
+    window.renderReceiptItems = () => {
+      const container = document.getElementById('receiptItemsList');
+      const catOpts = (selected) => `<option value="">Kategoria...</option>` +
+        categories.map(c => `<option value="${escapeHtml(c.name)}" ${c.name === selected ? 'selected' : ''}>${escapeHtml(c.name)}</option>`).join('');
+      const locOpts = (selected) => `<option value="">Lokalizacja...</option>` +
+        locations.map(l => `<option value="${escapeHtml(l.name)}" ${l.name === selected ? 'selected' : ''}>${escapeHtml(l.name)}</option>`).join('');
+
+      container.innerHTML = parsedReceiptItems.map((item, idx) => `
+        <div class="bg-slate-50 border border-slate-200 rounded-xl p-2.5 space-y-2 text-xs">
+          <!-- Wiersz 1: Checkbox + Nazwa + Usuń -->
+          <div class="flex items-center gap-1.5">
+            <input type="checkbox" ${item.checked ? 'checked' : ''} onchange="parsedReceiptItems[${idx}].checked = this.checked" class="w-4 h-4 accent-emerald-600 shrink-0" />
+            <input type="text" value="${escapeHtml(item.name)}" placeholder="Nazwa produktu"
+              onchange="parsedReceiptItems[${idx}].name = this.value"
+              class="flex-1 min-w-0 p-1.5 border rounded-lg bg-white font-semibold text-slate-800" />
+            <button type="button" onclick="parsedReceiptItems.splice(${idx}, 1); renderReceiptItems();" class="text-red-500 hover:text-red-700 p-1 shrink-0" title="Usuń pozycję">
+              <i class="fa-solid fa-trash"></i>
+            </button>
+          </div>
+
+          <!-- Wiersz 2: Ilość (- / +) + Jednostka + Data ważności -->
+          <div class="flex flex-wrap items-center gap-1.5">
+            <div class="flex items-center">
+              <button type="button" onclick="adjustReceiptQty(${idx}, -1)" class="px-2 py-1 bg-slate-200 hover:bg-slate-300 rounded-l-lg font-bold border border-r-0 border-slate-300">-</button>
+              <input type="number" step="0.01" value="${item.quantity}"
+                onchange="parsedReceiptItems[${idx}].quantity = Number(this.value)"
+                class="w-12 p-1 border border-slate-300 bg-white text-center font-bold" />
+              <button type="button" onclick="adjustReceiptQty(${idx}, 1)" class="px-2 py-1 bg-slate-200 hover:bg-slate-300 rounded-r-lg font-bold border border-l-0 border-slate-300">+</button>
+            </div>
+            <select onchange="parsedReceiptItems[${idx}].unit = this.value" class="p-1 border rounded-lg bg-white">
+              ${['szt', 'kg', 'g', 'l', 'op'].map(u => `<option value="${u}" ${item.unit === u ? 'selected' : ''}>${u}</option>`).join('')}
+            </select>
+            <input type="date" value="${escapeHtml(item.expiryDate || '')}"
+              onchange="parsedReceiptItems[${idx}].expiryDate = this.value"
+              class="flex-1 min-w-[120px] p-1 border rounded-lg bg-white" title="Data przydatności" />
+          </div>
+
+          <!-- Wiersz 3: Lokalizacja + Kategoria -->
+          <div class="grid grid-cols-2 gap-1.5">
+            <select onchange="parsedReceiptItems[${idx}].location = this.value" class="p-1.5 border rounded-lg bg-white">
+              ${locOpts(item.location)}
+            </select>
+            <select onchange="parsedReceiptItems[${idx}].category = this.value" class="p-1.5 border rounded-lg bg-white">
+              ${catOpts(item.category)}
+            </select>
+          </div>
+
+          <!-- Wiersz 4: Kod kreskowy (EAN) + Kamera + Galeria -->
+          <div class="space-y-1">
+            <div class="flex items-center gap-1">
+              <input type="text" value="${escapeHtml(item.barcode || '')}" placeholder="Kod kreskowy EAN (opcjonalnie)"
+                onchange="parsedReceiptItems[${idx}].barcode = this.value.trim()"
+                class="flex-1 min-w-0 p-1.5 border rounded-lg bg-white font-mono text-[11px]" />
+              <button type="button" onclick="startReceiptBarcodeScanner(${idx})" class="bg-slate-800 hover:bg-slate-900 text-white px-2.5 py-1.5 rounded-lg shrink-0" title="Skanuj kod aparatem">
+                <i class="fa-solid fa-barcode"></i>
+              </button>
+              <label class="bg-indigo-600 hover:bg-indigo-700 text-white px-2.5 py-1.5 rounded-lg cursor-pointer shrink-0 flex items-center justify-center" title="Wczytaj kod ze zdjęcia">
+                <i class="fa-solid fa-image"></i>
+                <input type="file" accept="image/*" onchange="scanReceiptItemBarcodeFile(event, ${idx})" class="hidden" />
+              </label>
+            </div>
+            ${item.scanNote ? `<p class="text-[10px] text-emerald-700">${escapeHtml(item.scanNote)}</p>` : ''}
+          </div>
+        </div>
+      `).join('');
+    };
+
+    window.addEmptyReceiptItem = () => {
+      parsedReceiptItems.push({
+        checked: true,
+        name: 'Nowy produkt',
+        quantity: 1,
+        unit: 'szt',
+        category: '',
+        location: document.getElementById('receiptDefaultLocation').value || '',
+        expiryDate: '',
+        barcode: '',
+        scanNote: ''
+      });
+      renderReceiptItems();
+    };
+
+    window.saveReceiptItemsToFirebase = async () => {
+      const toSave = parsedReceiptItems.filter(i => i.checked && i.name.trim());
+      if (toSave.length === 0) return alert('Zaznacz przynajmniej jedną pozycję.');
+      const defaultLoc = document.getElementById('receiptDefaultLocation').value || '';
+      const todayStr = new Date().toISOString().split('T')[0];
+
+      await Promise.all(toSave.map(item => push(ref(db, 'products'), {
+        barcode: (item.barcode || '').trim(),
+        name: item.name.trim(),
+        variant: '',
+        category: item.category || mapCategoryFromOff('', item.name),
+        location: item.location || defaultLoc,
+        quantity: Number(item.quantity) || 1,
+        unit: item.unit || 'szt',
+        minStock: 1,
+        expiryDate: item.expiryDate || '',
+        addedDate: todayStr
+      })));
+
+      parsedReceiptItems = [];
+      closeReceiptModal();
+      alert(`Dodano ${toSave.length} produktów do magazynu!`);
+    };
+
+    Object.defineProperty(window, 'parsedReceiptItems', {
+      get: () => parsedReceiptItems,
+      set: (v) => { parsedReceiptItems = v; }
+    });
 
     window.switchTab = (tab) => {
       currentTab = tab;
@@ -852,7 +1193,6 @@
       closeModal();
     });
 
-    // Inteligentne mapowanie kategorii z Open Food Facts na ogólne kategorie domowe (nie tworzy śmieciowych kategorii)
     function mapCategoryFromOff(rawCategories, productName) {
       const text = `${rawCategories || ''} ${productName || ''}`.toLowerCase();
       const rules = [
@@ -864,14 +1204,13 @@
         { cat: 'Pieczywo', keywords: ['chleb', 'bread', 'bułk', 'pieczywo', 'bakery', 'tost'] },
         { cat: 'Warzywa', keywords: ['warzyw', 'vegetable', 'groszek', 'kukurydz', 'fasol', 'pomidor', 'ogórek', 'marchew'] },
         { cat: 'Owoce', keywords: ['owoc', 'fruit', 'jabłk', 'banan', 'pomarańcz', 'truskaw'] },
+        { cat: 'Kosmetyki', keywords: ['szampon', 'krem', 'żel pod', 'dezodorant', 'pasta do', 'kosmet', 'beauty', 'perfum'] },
+        { cat: 'Dla zwierząt', keywords: ['karma', 'pies', 'kot', 'pet', 'dog', 'cat'] },
         { cat: 'Chemia', keywords: ['chemia', 'detergent', 'płyn do', 'proszek do', 'mydło', 'soap', 'clean'] }
       ];
-
-      // 1. Sprawdź czy którakolwiek istniejąca kategoria użytkownika pasuje bezpośrednio do tekstu
       for (const c of categories) {
         if (text.includes(c.name.toLowerCase())) return c.name;
       }
-      // 2. Sprawdź reguły ogólne
       for (const r of rules) {
         if (r.keywords.some(kw => text.includes(kw))) {
           const exists = categories.find(c => c.name.toLowerCase() === r.cat.toLowerCase());
@@ -881,13 +1220,11 @@
       return '';
     }
 
-    // Wielostopniowe wyszukiwanie: 1. Własny Firebase -> 2. Open Food Facts -> 3. Open Products Facts -> 4. Google
     window.lookupOpenFoodFacts = async () => {
       const code = document.getElementById('barcode').value.trim();
       const status = document.getElementById('offStatus');
       if (!code) { status.textContent = "Wpisz lub zeskanuj kod."; return; }
 
-      // 1. Przeszukaj najpierw własną bazę Firebase po dokładnie tym samym kodzie
       const localMatch = products.find(p => (p.barcode || '').trim() === code);
       if (localMatch) {
         document.getElementById('name').value = localMatch.name || '';
@@ -896,22 +1233,18 @@
         document.getElementById('location').value = localMatch.location || '';
         document.getElementById('unit').value = localMatch.unit || 'szt';
         document.getElementById('minStock').value = localMatch.minStock ?? 1;
-        status.textContent = `Znaleziono w Twojej bazie Firebase: "${localMatch.name}"!`;
+        status.textContent = `1/5 Znaleziono w Twoim Firebase: "${localMatch.name}"!`;
         status.className = "text-xs text-emerald-600 mt-1 font-medium";
         return;
       }
 
-      // Szukaj podobnych w Firebase (np. ten sam prefiks 6+ cyfr)
       const similarLocal = code.length >= 6
         ? products.find(p => p.barcode && p.barcode.startsWith(code.slice(0, 6)))
         : null;
 
-      status.innerHTML = "Brak w bazie domowej. Szukam w Open Food Facts...";
-      status.className = "text-xs text-slate-500 mt-1";
-
-      const applyOffProduct = async (name, rawCats) => {
+      const applyProduct = async (name, rawCats, defaultCatFallback = '') => {
         if (name) document.getElementById('name').value = name;
-        const mappedCat = mapCategoryFromOff(rawCats, name);
+        const mappedCat = mapCategoryFromOff(rawCats, name) || defaultCatFallback;
         if (mappedCat) {
           const catSelect = document.getElementById('category');
           const exists = Array.from(catSelect.options).some(opt => opt.value.toLowerCase() === mappedCat.toLowerCase());
@@ -926,39 +1259,34 @@
         }
       };
 
-      try {
-        // 2. Open Food Facts
-        let res = await fetch(`https://world.openfoodfacts.org/api/v2/product/${code}.json`);
-        let json = await res.json();
-        if (json.status === 1 && json.product) {
-          const prodName = json.product.product_name_pl || json.product.product_name || '';
-          await applyOffProduct(prodName, json.product.categories);
-          status.textContent = "Znaleziono w Open Food Facts!" + (similarLocal ? ` (Podobny w bazie: ${similarLocal.name})` : '');
-          status.className = "text-xs text-emerald-600 mt-1";
-          return;
-        }
+      const sources = [
+        { label: 'Open Food Facts', url: `https://world.openfoodfacts.org/api/v2/product/${code}.json`, fallbackCat: '' },
+        { label: 'Open Beauty Facts', url: `https://world.openbeautyfacts.org/api/v2/product/${code}.json`, fallbackCat: 'Kosmetyki' },
+        { label: 'Open Pet Food Facts', url: `https://world.openpetfoodfacts.org/api/v2/product/${code}.json`, fallbackCat: 'Dla zwierząt' },
+        { label: 'Open Products Facts', url: `https://world.openproductsfacts.org/api/v2/product/${code}.json`, fallbackCat: '' }
+      ];
 
-        // 3. Open Products Facts
-        status.textContent = "Brak w Open Food Facts, sprawdzam Open Products Facts...";
-        res = await fetch(`https://world.openproductsfacts.org/api/v2/product/${code}.json`);
-        json = await res.json();
-        if (json.status === 1 && json.product) {
-          const prodName = json.product.product_name_pl || json.product.product_name || '';
-          await applyOffProduct(prodName, json.product.categories);
-          status.textContent = "Znaleziono w Open Products Facts!";
-          status.className = "text-xs text-emerald-600 mt-1";
-          return;
-        }
-
-        // 4. Fallback: podobny z Firebase lub Google
-        let msg = `Nie znaleziono w darmowych bazach. <a href="https://www.google.com/search?q=${encodeURIComponent(code)}" target="_blank" class="underline text-blue-600 font-semibold">Szukaj "${escapeHtml(code)}" w Google →</a>`;
-        if (similarLocal) msg = `Podobny kod w Twojej bazie: <b>${escapeHtml(similarLocal.name)}</b>. ` + msg;
-        status.innerHTML = msg;
-        status.className = "text-xs text-amber-700 mt-1";
-      } catch (err) {
-        status.innerHTML = `Błąd połączenia z bazą. <a href="https://www.google.com/search?q=${encodeURIComponent(code)}" target="_blank" class="underline text-blue-600 font-semibold">Szukaj "${escapeHtml(code)}" w Google →</a>`;
-        status.className = "text-xs text-red-600 mt-1";
+      for (let i = 0; i < sources.length; i++) {
+        const src = sources[i];
+        status.textContent = `${i + 2}/5 Szukam w ${src.label}...`;
+        status.className = "text-xs text-slate-500 mt-1";
+        try {
+          const res = await fetch(src.url);
+          const json = await res.json();
+          if (json.status === 1 && json.product) {
+            const prodName = json.product.product_name_pl || json.product.product_name || '';
+            await applyProduct(prodName, json.product.categories, src.fallbackCat);
+            status.textContent = `Znaleziono w ${src.label}!` + (similarLocal ? ` (Podobny w bazie: ${similarLocal.name})` : '');
+            status.className = "text-xs text-emerald-600 mt-1 font-medium";
+            return;
+          }
+        } catch {}
       }
+
+      let msg = `Nie znaleziono w żadnej z 5 baz. <a href="https://www.google.com/search?q=${encodeURIComponent(code)}" target="_blank" class="underline text-blue-600 font-semibold">Szukaj "${escapeHtml(code)}" w Google →</a>`;
+      if (similarLocal) msg = `Podobny kod w Twojej bazie: <b>${escapeHtml(similarLocal.name)}</b>. ` + msg;
+      status.innerHTML = msg;
+      status.className = "text-xs text-amber-700 mt-1";
     };
 
     function rotateImageFile(file, degrees) {
