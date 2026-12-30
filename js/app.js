@@ -20,6 +20,7 @@ import {
 } from './settings.js';
 import {
   onSearchInput, pickSuggestion, hideSuggestions, clearSearch,
+  onNameInput, pickNameSuggestion, hideNameSuggestions,
   toggleLocationFilter, clearLocationFilters, renderLocationFilters,
   switchTab, toggleGroup, copyShoppingList, shareShoppingList,
   adjustModalQty, changeQty, deleteProduct,
@@ -41,6 +42,7 @@ Object.assign(window, {
   addDictItem, editDictItem, deleteDictItem,
   exportBackupJson, importBackupJson,
   onSearchInput, pickSuggestion, hideSuggestions, clearSearch,
+  onNameInput, pickNameSuggestion, hideNameSuggestions,
   toggleLocationFilter, clearLocationFilters,
   switchTab, toggleGroup, copyShoppingList, shareShoppingList,
   adjustModalQty, changeQty, deleteProduct,
