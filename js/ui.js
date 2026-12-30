@@ -140,6 +140,63 @@ export function hideNameSuggestions() {
   if (box) box.classList.add('hidden');
 }
 
+export function onVariantInput() {
+  const variantInput = document.getElementById('variant');
+  const nameInput = document.getElementById('name');
+  const box = document.getElementById('variantSuggestions');
+  if (!variantInput || !box) return;
+
+  const productName = (nameInput?.value || '').trim().toLowerCase();
+  const q = variantInput.value.trim().toLowerCase();
+
+  const sameProductVariants = new Map();
+  const otherVariants = new Map();
+
+  for (const p of state.products) {
+    const v = (p.variant || '').trim();
+    if (!v) continue;
+    const vKey = v.toLowerCase();
+    if (q && !vKey.includes(q)) continue;
+
+    const pName = (p.name || '').trim().toLowerCase();
+    if (productName && pName === productName) {
+      if (!sameProductVariants.has(vKey)) sameProductVariants.set(vKey, v);
+    } else if (!productName) {
+      if (!otherVariants.has(vKey)) otherVariants.set(vKey, v);
+    }
+  }
+
+  const list = Array.from(sameProductVariants.size > 0 || productName ? sameProductVariants.values() : otherVariants.values())
+    .sort((a, b) => a.localeCompare(b, 'pl'));
+
+  if (list.length === 0) {
+    box.classList.add('hidden');
+    return;
+  }
+
+  box.innerHTML = list.map(v => {
+    const safe = v.replace(/'/g, "\\'");
+    return `
+      <button type="button" onmousedown="pickVariantSuggestion('${safe}')"
+        class="w-full text-left px-3 py-2 hover:bg-emerald-50 text-sm text-slate-800 truncate">
+        ${escapeHtml(v)}
+      </button>
+    `;
+  }).join('');
+
+  box.classList.remove('hidden');
+}
+
+export function pickVariantSuggestion(val) {
+  document.getElementById('variant').value = val;
+  hideVariantSuggestions();
+}
+
+export function hideVariantSuggestions() {
+  const box = document.getElementById('variantSuggestions');
+  if (box) box.classList.add('hidden');
+}
+
 export function toggleLocationFilter(locName) {
   if (state.selectedLocations.has(locName)) state.selectedLocations.delete(locName);
   else state.selectedLocations.add(locName);
@@ -209,8 +266,9 @@ function buildShoppingListText() {
     const unitStr = g.sameUnit ? ` ${g.unit}` : '';
     const missing = g.maxMinStock > g.totalQty ? ` — dokup min. ${Number((g.maxMinStock - g.totalQty).toFixed(2))}${unitStr}` : '';
     lines.push(`• ${g.name}${variantInfo} [stan: ${g.totalQty}${unitStr} / min: ${g.maxMinStock}${unitStr}]${missing}`);
+    lines.push(""); // dodatkowy odstęp (enter) między pozycjami
   }
-  return lines.join('\n');
+  return lines.join('\n').trimEnd();
 }
 
 function showCopyFeedback(msg) {
@@ -277,6 +335,7 @@ export function openModal() {
   document.getElementById('expiryOcrStatus').classList.add('hidden');
   document.getElementById('modalTitle').textContent = 'Dodaj produkt';
   hideNameSuggestions();
+  hideVariantSuggestions();
   renderDictSelects();
   document.getElementById('productModal').classList.remove('hidden');
 }
@@ -284,6 +343,7 @@ export function openModal() {
 export function closeModal() {
   stopScanner();
   hideNameSuggestions();
+  hideVariantSuggestions();
   document.getElementById('productModal').classList.add('hidden');
 }
 
