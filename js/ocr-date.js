@@ -9,7 +9,7 @@ function ensureCropModal() {
   modal.id = 'dateCropModal';
   modal.className = 'fixed inset-0 bg-black/80 hidden z-[60] flex items-center justify-center p-2 sm:p-4';
   modal.innerHTML = `
-    <div class="bg-white rounded-xl w-full max-w-lg max-h-[94vh] flex flex-col p-3.5 sm:p-4 shadow-2xl space-y-3">
+    <div class="bg-white rounded-xl w-full max-w-lg max-h-[94vh] flex flex-col p-3.5 sm:p-4 shadow-2xl space-y-2.5">
       <div class="flex justify-between items-center gap-2">
         <h3 class="text-sm sm:text-base font-bold text-slate-800">
           <i class="fa-solid fa-crop-simple mr-1.5 text-emerald-600"></i>Zaznacz datę na zdjęciu
@@ -19,12 +19,23 @@ function ensureCropModal() {
         </button>
       </div>
 
+      <!-- Kontrolki Zoom -->
+      <div class="flex items-center gap-2 bg-slate-100 px-2.5 py-1.5 rounded-lg">
+        <button type="button" id="dateCropZoomOut" class="w-7 h-7 bg-white border border-slate-300 rounded font-bold text-sm hover:bg-slate-50">−</button>
+        <input type="range" id="dateCropZoomRange" min="1" max="4" step="0.25" value="1" class="flex-1 accent-emerald-600" />
+        <button type="button" id="dateCropZoomIn" class="w-7 h-7 bg-white border border-slate-300 rounded font-bold text-sm hover:bg-slate-50">+</button>
+        <span id="dateCropZoomLabel" class="text-[11px] font-semibold text-slate-600 w-10 text-right">100%</span>
+        <button type="button" id="dateCropZoomReset" class="text-[11px] text-emerald-700 font-semibold hover:underline">Reset</button>
+      </div>
+
       <p class="text-[11px] text-slate-500">
-        Narysuj ramkę, <b>przesuwaj ją</b> łapiąc za środek lub <b>zmieniaj szerokość/wysokość</b> łapiąc za narożniki i krawędzie.
+        Narysuj ramkę, <b>przesuwaj ją</b> łapiąc za środek lub <b>zmieniaj rozmiar</b> za narożniki i krawędzie. Przybliż zdjęcie, jeśli data jest mała.
       </p>
 
-      <div class="relative flex-1 min-h-[220px] max-h-[60vh] overflow-hidden bg-slate-900 rounded-lg flex items-center justify-center select-none touch-none">
-        <canvas id="dateCropCanvas" class="max-w-full max-h-[60vh] cursor-crosshair block touch-none"></canvas>
+      <div id="dateCropScrollWrap" class="relative flex-1 min-h-[220px] max-h-[54vh] overflow-auto bg-slate-900 rounded-lg p-1 select-none">
+        <div class="min-w-full min-h-full flex items-center justify-center">
+          <canvas id="dateCropCanvas" class="cursor-crosshair block touch-none"></canvas>
+        </div>
       </div>
 
       <div class="flex flex-wrap gap-2">
@@ -54,14 +65,31 @@ function openDateCropper(file) {
     const cancelBtn = document.getElementById('dateCropCancelBtn');
     const closeBtn = document.getElementById('dateCropCloseBtn');
 
+    const zoomRange = document.getElementById('dateCropZoomRange');
+    const zoomIn = document.getElementById('dateCropZoomIn');
+    const zoomOut = document.getElementById('dateCropZoomOut');
+    const zoomReset = document.getElementById('dateCropZoomReset');
+    const zoomLabel = document.getElementById('dateCropZoomLabel');
+    const scrollWrap = document.getElementById('dateCropScrollWrap');
+
     const img = new Image();
     const objectUrl = URL.createObjectURL(file);
 
-    // sel = { x, y, w, h } zawsze znormalizowane (w >= 0, h >= 0)
     let sel = null;
-    let action = null; // 'new' | 'move' | 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w'
+    let action = null;
     let dragStart = { x: 0, y: 0 };
     let selStart = null;
+    let baseDisplayW = 300;
+    let baseDisplayH = 200;
+    let zoom = 1;
+
+    const applyZoom = (val) => {
+      zoom = Math.max(1, Math.min(4, Number(val) || 1));
+      zoomRange.value = String(zoom);
+      zoomLabel.textContent = `${Math.round(zoom * 100)}%`;
+      canvas.style.width = `${Math.round(baseDisplayW * zoom)}px`;
+      canvas.style.height = `${Math.round(baseDisplayH * zoom)}px`;
+    };
 
     const cleanup = () => {
       modal.classList.add('hidden');
@@ -73,11 +101,15 @@ function openDateCropper(file) {
       fullBtn.onclick = null;
       cancelBtn.onclick = null;
       closeBtn.onclick = null;
+      zoomRange.oninput = null;
+      zoomIn.onclick = null;
+      zoomOut.onclick = null;
+      zoomReset.onclick = null;
       URL.revokeObjectURL(objectUrl);
     };
 
-    const getHandleSize = () => Math.max(14, Math.round(canvas.width / 32));
-    const getMinSize = () => Math.max(20, Math.round(canvas.width / 25));
+    const getHandleSize = () => Math.max(18, Math.round(canvas.width / (26 * zoom)));
+    const getMinSize = () => Math.max(20, Math.round(canvas.width / 30));
 
     const hitTest = (px, py) => {
       if (!sel || sel.w < 5 || sel.h < 5) return 'new';
@@ -111,19 +143,16 @@ function openDateCropper(file) {
       if (sel && sel.w > 2 && sel.h > 2) {
         const { x, y, w, h } = sel;
 
-        // Przyciemnienie obszaru poza zaznaczeniem
         ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
         ctx.fillRect(0, 0, canvas.width, y);
         ctx.fillRect(0, y + h, canvas.width, canvas.height - (y + h));
         ctx.fillRect(0, y, x, h);
         ctx.fillRect(x + w, y, canvas.width - (x + w), h);
 
-        // Ramka
         ctx.strokeStyle = '#10b981';
         ctx.lineWidth = Math.max(2, Math.round(canvas.width / 220));
         ctx.strokeRect(x, y, w, h);
 
-        // Uchwyty (4 narożniki + 4 środki krawędzi)
         const hs = Math.max(6, Math.round(canvas.width / 95));
         const handles = [
           [x, y], [x + w / 2, y], [x + w, y],
@@ -153,12 +182,26 @@ function openDateCropper(file) {
     };
 
     img.onload = () => {
-      const maxDim = 1200;
+      const maxDim = 1400;
       const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
       canvas.width = Math.max(1, Math.round(img.width * scale));
       canvas.height = Math.max(1, Math.round(img.height * scale));
-      drawScene();
+
       modal.classList.remove('hidden');
+
+      // Dopasowanie bazowego rozmiaru wyświetlania do kontenera
+      const availW = Math.max(220, scrollWrap.clientWidth - 12);
+      const availH = Math.max(200, Math.round(window.innerHeight * 0.50));
+      const fitScale = Math.min(availW / canvas.width, availH / canvas.height, 1);
+      baseDisplayW = Math.max(180, Math.round(canvas.width * fitScale));
+      baseDisplayH = Math.max(120, Math.round(canvas.height * fitScale));
+      applyZoom(1);
+      drawScene();
+
+      zoomRange.oninput = () => applyZoom(zoomRange.value);
+      zoomIn.onclick = () => applyZoom(zoom + 0.5);
+      zoomOut.onclick = () => applyZoom(zoom - 0.5);
+      zoomReset.onclick = () => applyZoom(1);
 
       canvas.onpointerdown = (e) => {
         e.preventDefault();
@@ -168,10 +211,8 @@ function openDateCropper(file) {
         action = hitTest(pos.x, pos.y);
         if (action === 'new') {
           sel = { x: pos.x, y: pos.y, w: 0, h: 0 };
-          selStart = { ...sel };
-        } else {
-          selStart = { ...sel };
         }
+        selStart = { ...sel };
         drawScene();
       };
 
@@ -184,19 +225,15 @@ function openDateCropper(file) {
         const minS = getMinSize();
 
         if (action === 'new') {
-          const x = Math.min(dragStart.x, pos.x);
-          const y = Math.min(dragStart.y, pos.y);
           sel = {
-            x,
-            y,
+            x: Math.min(dragStart.x, pos.x),
+            y: Math.min(dragStart.y, pos.y),
             w: Math.abs(pos.x - dragStart.x),
             h: Math.abs(pos.y - dragStart.y)
           };
         } else if (action === 'move') {
-          let nx = selStart.x + dx;
-          let ny = selStart.y + dy;
-          nx = Math.max(0, Math.min(canvas.width - selStart.w, nx));
-          ny = Math.max(0, Math.min(canvas.height - selStart.h, ny));
+          let nx = Math.max(0, Math.min(canvas.width - selStart.w, selStart.x + dx));
+          let ny = Math.max(0, Math.min(canvas.height - selStart.h, selStart.y + dy));
           sel = { x: nx, y: ny, w: selStart.w, h: selStart.h };
         } else {
           let x1 = selStart.x;
@@ -267,81 +304,113 @@ function openDateCropper(file) {
   });
 }
 
-function preprocessImageForDateOcr(sourceBlob) {
+function preprocessDotMatrix(sourceBlob, thresholdFactor = 0.72, dilatePasses = 2) {
   return new Promise((resolve, reject) => {
     const img = new Image();
     const url = URL.createObjectURL(sourceBlob);
     img.onload = () => {
+      // Powiększ wycinek, żeby Tesseract miał wyraźne, duże cyfry
       const targetMax = 1400;
       const maxSide = Math.max(img.width, img.height);
-      const scale = maxSide < 500 ? Math.min(3, targetMax / maxSide) : Math.min(1, targetMax / maxSide);
+      const scale = maxSide < 600 ? Math.min(3.5, targetMax / maxSide) : Math.min(1, targetMax / maxSide);
       const w = Math.max(1, Math.round(img.width * scale));
       const h = Math.max(1, Math.round(img.height * scale));
+      const pad = 28; // Biały margines ułatwia Tesseractowi wykrycie linii
 
       const canvas = document.createElement('canvas');
-      canvas.width = w;
-      canvas.height = h;
+      canvas.width = w + pad * 2;
+      canvas.height = h + pad * 2;
       const ctx = canvas.getContext('2d');
-      ctx.drawImage(img, 0, 0, w, h);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(img, pad, pad, w, h);
 
-      const imgData = ctx.getImageData(0, 0, w, h);
+      const imgData = ctx.getImageData(pad, pad, w, h);
       const d = imgData.data;
 
+      // Wyliczenie średniej jasności
       let sum = 0;
       for (let i = 0; i < d.length; i += 4) {
         sum += 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
       }
       const avg = sum / (d.length / 4);
-      const threshold = avg * 0.78;
+      const threshold = avg * thresholdFactor;
 
-      const bw = new Uint8Array(w * h);
+      let bw = new Uint8Array(w * h);
       for (let i = 0, p = 0; i < d.length; i += 4, p++) {
         const gray = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
         bw[p] = gray < threshold ? 0 : 255;
       }
 
-      for (let y = 1; y < h - 1; y++) {
-        for (let x = 1; x < w - 1; x++) {
-          const p = y * w + x;
-          const isDarkNear =
-            bw[p] === 0 ||
-            bw[p - 1] === 0 || bw[p + 1] === 0 ||
-            bw[p - w] === 0 || bw[p + w] === 0;
-          const val = isDarkNear ? 0 : 255;
-          const idx = p * 4;
-          d[idx] = d[idx + 1] = d[idx + 2] = val;
-          d[idx + 3] = 255;
+      // Wielokrotna dylatacja (łączenie kropek drukarki igłowej)
+      for (let pass = 0; pass < dilatePasses; pass++) {
+        const next = new Uint8Array(bw);
+        for (let y = 1; y < h - 1; y++) {
+          for (let x = 1; x < w - 1; x++) {
+            const p = y * w + x;
+            if (
+              bw[p] === 0 ||
+              bw[p - 1] === 0 || bw[p + 1] === 0 ||
+              bw[p - w] === 0 || bw[p + w] === 0 ||
+              bw[p - w - 1] === 0 || bw[p - w + 1] === 0 ||
+              bw[p + w - 1] === 0 || bw[p + w + 1] === 0
+            ) {
+              next[p] = 0;
+            }
+          }
         }
+        bw = next;
       }
 
-      ctx.putImageData(imgData, 0, 0);
+      for (let p = 0; p < w * h; p++) {
+        const val = bw[p];
+        const idx = p * 4;
+        d[idx] = d[idx + 1] = d[idx + 2] = val;
+        d[idx + 3] = 255;
+      }
+
+      ctx.putImageData(imgData, pad, pad);
       URL.revokeObjectURL(url);
       canvas.toBlob((blob) => {
-        if (!blob) return reject(new Error("Błąd przetwarzania obrazu"));
+        if (!blob) return reject(new Error('Błąd przetwarzania obrazu'));
         resolve(blob);
       }, 'image/png');
     };
     img.onerror = () => {
       URL.revokeObjectURL(url);
-      reject(new Error("Błąd wczytywania wycinka."));
+      reject(new Error('Błąd wczytywania wycinka.'));
     };
     img.src = url;
   });
 }
 
 export async function ocrDateFromFile(fileOrBlob) {
-  try {
-    const processedBlob = await preprocessImageForDateOcr(fileOrBlob);
-    const res1 = await Tesseract.recognize(processedBlob, 'eng', {
-      tessedit_char_whitelist: '0123456789./- ',
-      tessedit_pageseg_mode: '6'
-    });
-    const d1 = extractDateFromText(res1.data.text || '');
-    if (d1) return d1;
-  } catch {}
+  // Próba 1: silne łączenie kropek dot-matrix + pojedyncza linia (PSM 7)
+  const attempts = [
+    { factor: 0.70, dilate: 2, psm: '7' },
+    { factor: 0.78, dilate: 2, psm: '6' },
+    { factor: 0.62, dilate: 3, psm: '7' }
+  ];
 
-  const res2 = await Tesseract.recognize(fileOrBlob, 'eng');
-  return extractDateFromText(res2.data.text || '');
+  for (const a of attempts) {
+    try {
+      const processedBlob = await preprocessDotMatrix(fileOrBlob, a.factor, a.dilate);
+      const res = await Tesseract.recognize(processedBlob, 'eng', {
+        tessedit_char_whitelist: '0123456789./- ',
+        tessedit_pageseg_mode: a.psm
+      });
+      const found = extractDateFromText(res.data.text || '');
+      if (found) return found;
+    } catch {}
+  }
+
+  // Fallback na oryginalny wycinek bez progowania
+  try {
+    const resRaw = await Tesseract.recognize(fileOrBlob, 'eng');
+    return extractDateFromText(resRaw.data.text || '');
+  } catch {
+    return null;
+  }
 }
 
 export async function scanExpiryDateForModal(event) {
@@ -364,7 +433,7 @@ export async function scanExpiryDateForModal(event) {
       status.textContent = `Odczytano: ${dateStr}`;
       status.className = 'text-[10px] text-emerald-700 mt-0.5 font-medium';
     } else {
-      status.textContent = 'Nie wykryto daty. Spróbuj zaznaczyć ją ciaśniej.';
+      status.textContent = 'Nie wykryto daty. Przybliż zdjęcie i zaznacz samą datę.';
       status.className = 'text-[10px] text-amber-700 mt-0.5';
     }
   } catch (err) {
@@ -392,7 +461,7 @@ export async function scanReceiptItemExpiryFile(event, idx, renderReceiptItemsCb
       item.expiryDate = dateStr;
       item.scanNote = `Odczytano datę: ${dateStr}`;
     } else {
-      item.scanNote = 'Nie rozpoznano daty w zaznaczonym fragmencie.';
+      item.scanNote = 'Nie rozpoznano daty. Spróbuj przybliżyć i zaznaczyć ciaśniej.';
     }
   } catch {
     item.scanNote = 'Błąd odczytu daty.';
