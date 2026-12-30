@@ -1,0 +1,1107 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Domowy Magazyn</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/html5-qrcode" type="text/javascript"></script>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css" />
+</head>
+<body class="bg-slate-100 text-slate-800 pb-24">
+
+  <!-- Nagłówek -->
+  <header class="bg-emerald-600 text-white p-4 shadow-md sticky top-0 z-20">
+    <div class="max-w-2xl mx-auto flex justify-between items-center gap-2">
+      <h1 class="text-lg sm:text-xl font-bold truncate">
+        <i class="fa-solid fa-boxes-stacked mr-2"></i>Domowy Magazyn
+      </h1>
+      <div class="flex items-center gap-2">
+        <button id="logoutBtn" onclick="logoutUser()" class="hidden bg-emerald-700 hover:bg-red-600 text-white px-2.5 py-1.5 rounded-lg text-sm shadow" title="Wyloguj">
+          <i class="fa-solid fa-right-from-bracket"></i>
+        </button>
+        <button onclick="openSettingsModal()" class="bg-emerald-700 hover:bg-emerald-800 text-white px-3 py-1.5 rounded-lg text-sm shadow" title="Ustawienia Firebase, Kopia zapasowa, Lokalizacje i Kategorie">
+          <i class="fa-solid fa-gear"></i>
+        </button>
+        <button onclick="openModal()" class="bg-white text-emerald-700 px-3 py-1.5 rounded-lg font-semibold text-sm shadow hover:bg-emerald-50">
+          <i class="fa-solid fa-plus mr-1"></i>Dodaj
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Ekran logowania (widoczny tylko dla trybu e-mail/hasło gdy niezalogowany) -->
+  <div id="authGate" class="hidden max-w-sm mx-auto mt-10 px-4">
+    <div class="bg-white rounded-xl p-6 shadow-md space-y-4">
+      <div class="text-center">
+        <i class="fa-solid fa-lock text-3xl text-emerald-600 mb-2"></i>
+        <h2 class="text-lg font-bold text-slate-800">Logowanie do Firebase</h2>
+        <p class="text-xs text-slate-500 mt-1">Zaloguj się, aby uzyskać dostęp do magazynu.</p>
+      </div>
+      <form id="authForm" class="space-y-3">
+        <div>
+          <label class="text-xs font-semibold text-slate-600">E-mail</label>
+          <input id="authEmail" type="email" required placeholder="jan@example.com" class="w-full p-2.5 border rounded-lg text-sm" />
+        </div>
+        <div>
+          <label class="text-xs font-semibold text-slate-600">Hasło</label>
+          <input id="authPassword" type="password" required placeholder="••••••••" class="w-full p-2.5 border rounded-lg text-sm" />
+        </div>
+        <p id="authError" class="text-xs text-red-600 hidden"></p>
+        <div class="flex gap-2">
+          <button type="submit" class="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white py-2.5 rounded-lg font-bold text-sm">Zaloguj</button>
+          <button type="button" onclick="registerUser()" class="px-3 py-2.5 bg-slate-200 hover:bg-slate-300 text-slate-800 rounded-lg font-semibold text-sm">Utwórz konto</button>
+        </div>
+      </form>
+      <button onclick="openSettingsModal()" class="w-full text-center text-xs text-slate-500 hover:text-emerald-700 underline pt-1">
+        Zmień adres lub tryb połączenia Firebase
+      </button>
+    </div>
+  </div>
+
+  <!-- Główna zawartość aplikacji -->
+  <div id="appContent">
+    <!-- Zakładki -->
+    <div class="max-w-2xl mx-auto mt-3 px-3 flex gap-2">
+      <button id="tab-inventory" onclick="switchTab('inventory')" class="flex-1 py-2 rounded-lg font-semibold bg-emerald-600 text-white shadow text-sm sm:text-base">
+        Magazyn (<span id="count-all">0</span>)
+      </button>
+      <button id="tab-shopping" onclick="switchTab('shopping')" class="flex-1 py-2 rounded-lg font-semibold bg-white text-slate-700 shadow text-sm sm:text-base">
+        Lista zakupów (<span id="count-shop">0</span>)
+      </button>
+    </div>
+
+    <!-- Wyszukiwarka + Sortowanie -->
+    <div class="max-w-2xl mx-auto mt-3 px-3 flex flex-col sm:flex-row gap-2">
+      <input id="searchInput" type="text" oninput="render()" placeholder="Szukaj po nazwie, wariancie, lokalizacji lub kodzie..."
+        class="flex-1 p-2.5 rounded-lg border border-slate-300 shadow-sm text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+      <select id="sortSelect" onchange="render()" class="p-2.5 rounded-lg border border-slate-300 bg-white shadow-sm text-sm font-medium focus:outline-none focus:ring-2 focus:ring-emerald-500">
+        <option value="expiryDate">Sortuj grupy: Najbliższa data</option>
+        <option value="name">Sortuj grupy: Nazwa (A–Z)</option>
+        <option value="location">Sortuj grupy: Lokalizacja (A–Z)</option>
+      </select>
+    </div>
+
+    <!-- Pasek akcji dla Listy zakupów (Kopiuj / Wyślij) -->
+    <div id="shoppingActions" class="hidden max-w-2xl mx-auto mt-3 px-3">
+      <div class="bg-amber-50 border border-amber-200 rounded-xl p-2.5 flex items-center justify-between gap-2 shadow-sm">
+        <span id="copyFeedback" class="text-xs font-medium text-amber-800 pl-1">
+          <i class="fa-solid fa-basket-shopping mr-1"></i>Gotowe do wysłania
+        </span>
+        <div class="flex gap-2">
+          <button onclick="copyShoppingList()" class="bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 px-3 py-1.5 rounded-lg text-xs font-semibold shadow-sm flex items-center gap-1.5">
+            <i class="fa-regular fa-copy"></i>Kopiuj
+          </button>
+          <button onclick="shareShoppingList()" class="bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 rounded-lg text-xs font-semibold shadow-sm flex items-center gap-1.5">
+            <i class="fa-solid fa-share-nodes"></i>Wyślij
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Lista zgrupowanych produktów -->
+    <main class="max-w-2xl mx-auto mt-3 px-3 space-y-3" id="productList">
+      <div class="text-center text-slate-500 py-10">Łączenie z Firebase Realtime Database...</div>
+    </main>
+  </div>
+
+  <!-- Modal Dodawania / Edycji Produktu -->
+  <div id="productModal" class="fixed inset-0 bg-black/50 hidden z-50 flex items-center justify-center p-3">
+    <div class="bg-white rounded-xl w-full max-w-md max-h-[92vh] overflow-y-auto p-5 shadow-2xl">
+      <div class="flex justify-between items-center mb-3">
+        <h2 id="modalTitle" class="text-lg font-bold">Dodaj produkt</h2>
+        <button onclick="closeModal()" class="text-slate-400 hover:text-slate-700 text-xl"><i class="fa-solid fa-xmark"></i></button>
+      </div>
+
+      <!-- Skaner kodów z kamery -->
+      <div id="scannerContainer" class="hidden mb-3">
+        <div id="reader" class="w-full rounded-lg overflow-hidden border"></div>
+        <button onclick="stopScanner()" class="mt-2 w-full py-1.5 bg-red-100 text-red-700 rounded-lg text-sm font-semibold">Zamknij kamerę</button>
+      </div>
+
+      <!-- Ukryty kontener dla skanowania z pliku -->
+      <div id="fileReaderTemp" class="hidden"></div>
+
+      <form id="productForm" class="space-y-3">
+        <input type="hidden" id="editId" />
+
+        <div>
+          <label class="text-xs font-semibold text-slate-600">Kod kreskowy (EAN/UPC)</label>
+          <div class="flex gap-1.5">
+            <input id="barcode" type="text" placeholder="np. 5900512300108" class="flex-1 min-w-0 p-2 border rounded-lg text-sm" />
+            <button type="button" onclick="startScanner()" class="bg-slate-800 hover:bg-slate-900 text-white px-2.5 rounded-lg" title="Skanuj kamerą">
+              <i class="fa-solid fa-barcode"></i>
+            </button>
+            <label class="bg-indigo-600 hover:bg-indigo-700 text-white px-2.5 rounded-lg flex items-center justify-center cursor-pointer" title="Wczytaj kod ze zdjęcia">
+              <i class="fa-solid fa-image"></i>
+              <input id="barcodeFileInput" type="file" accept="image/*" onchange="scanBarcodeFromFile(event)" class="hidden" />
+            </label>
+            <button type="button" onclick="lookupOpenFoodFacts()" class="bg-blue-600 hover:bg-blue-700 text-white px-2.5 rounded-lg text-xs font-semibold" title="Pobierz z Open Food Facts">
+              Szukaj
+            </button>
+          </div>
+          <p id="offStatus" class="text-xs text-slate-500 mt-1"></p>
+        </div>
+
+        <div class="grid grid-cols-3 gap-2">
+          <div class="col-span-2">
+            <label class="text-xs font-semibold text-slate-600">Nazwa *</label>
+            <input id="name" type="text" required placeholder="np. Mleko" class="w-full p-2 border rounded-lg text-sm" />
+          </div>
+          <div>
+            <label class="text-xs font-semibold text-slate-600">Wariant / Typ</label>
+            <input id="variant" type="text" placeholder="np. 3.2%" class="w-full p-2 border rounded-lg text-sm" />
+          </div>
+        </div>
+
+        <div class="grid grid-cols-2 gap-2">
+          <div>
+            <label class="text-xs font-semibold text-slate-600">Kategoria (typ)</label>
+            <select id="category" class="w-full p-2 border rounded-lg text-sm bg-white"></select>
+          </div>
+          <div>
+            <label class="text-xs font-semibold text-slate-600">Lokalizacja</label>
+            <select id="location" class="w-full p-2 border rounded-lg text-sm bg-white"></select>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-3 gap-2">
+          <div>
+            <label class="text-xs font-semibold text-slate-600">Ilość *</label>
+            <input id="quantity" type="number" step="0.01" required value="1" class="w-full p-2 border rounded-lg text-sm" />
+          </div>
+          <div>
+            <label class="text-xs font-semibold text-slate-600">Jednostka</label>
+            <select id="unit" class="w-full p-2 border rounded-lg text-sm bg-white">
+              <option value="szt">szt</option>
+              <option value="l">l</option>
+              <option value="kg">kg</option>
+              <option value="g">g</option>
+              <option value="op">op</option>
+            </select>
+          </div>
+          <div>
+            <label class="text-xs font-semibold text-slate-600">Min. stan</label>
+            <input id="minStock" type="number" step="0.01" value="1" class="w-full p-2 border rounded-lg text-sm" />
+          </div>
+        </div>
+
+        <div class="grid grid-cols-2 gap-2">
+          <div>
+            <label class="text-xs font-semibold text-slate-600">Data ważności</label>
+            <input id="expiryDate" type="date" class="w-full p-2 border rounded-lg text-sm" />
+          </div>
+          <div>
+            <label class="text-xs font-semibold text-slate-600">Data dodania</label>
+            <input id="addedDate" type="date" class="w-full p-2 border rounded-lg text-sm" />
+          </div>
+        </div>
+
+        <div class="flex gap-2 pt-2">
+          <button type="submit" class="flex-1 bg-emerald-600 text-white py-2.5 rounded-lg font-bold hover:bg-emerald-700">Zapisz</button>
+          <button type="button" onclick="closeModal()" class="px-4 py-2.5 bg-slate-200 rounded-lg font-semibold">Anuluj</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal Ustawień (Firebase + Kopia zapasowa JSON + Lokalizacje + Kategorie) -->
+  <div id="settingsModal" class="fixed inset-0 bg-black/50 hidden z-50 flex items-center justify-center p-3">
+    <div class="bg-white rounded-xl w-full max-w-md max-h-[90vh] overflow-y-auto p-5 shadow-2xl">
+      <div class="flex justify-between items-center mb-4">
+        <h2 class="text-lg font-bold"><i class="fa-solid fa-gear mr-2 text-emerald-600"></i>Ustawienia</h2>
+        <button onclick="closeSettingsModal()" class="text-slate-400 hover:text-slate-700 text-xl"><i class="fa-solid fa-xmark"></i></button>
+      </div>
+
+      <!-- Sekcja Firebase -->
+      <div class="mb-4 bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-2.5">
+        <h3 class="font-bold text-sm text-slate-700 flex items-center gap-1.5">
+          <i class="fa-solid fa-database text-amber-500"></i>Połączenie z Firebase
+        </h3>
+
+        <div>
+          <label class="text-[11px] font-semibold text-slate-600">Adres bazy (Database URL)</label>
+          <input id="cfgDbUrl" type="url" placeholder="https://twoj-projekt-default-rtdb.europe-west1.firebasedatabase.app/"
+            class="w-full p-2 border rounded-lg text-xs bg-white mt-0.5" />
+        </div>
+
+        <div>
+          <label class="text-[11px] font-semibold text-slate-600">Sposób logowania</label>
+          <select id="cfgAuthMode" onchange="toggleCfgApiKey()" class="w-full p-2 border rounded-lg text-xs bg-white mt-0.5">
+            <option value="public">Publiczny (bez logowania)</option>
+            <option value="email">E-mail i hasło (Firebase Auth)</option>
+            <option value="anonymous">Anonimowe (Anonymous Auth)</option>
+          </select>
+        </div>
+
+        <div id="cfgApiKeyWrap" class="hidden">
+          <label class="text-[11px] font-semibold text-slate-600">Web API Key (wymagane do logowania)</label>
+          <input id="cfgApiKey" type="text" placeholder="AIzaSy..." class="w-full p-2 border rounded-lg text-xs bg-white mt-0.5" />
+          <p class="text-[10px] text-slate-500 mt-1">Znajdziesz w Firebase Console → Ustawienia projektu → Ogólne.</p>
+        </div>
+
+        <div class="flex gap-2 pt-1">
+          <button type="button" onclick="saveFirebaseConfig()" class="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white py-1.5 rounded-lg text-xs font-semibold">
+            Zapisz i połącz ponownie
+          </button>
+          <button type="button" onclick="resetFirebaseConfig()" class="px-3 py-1.5 bg-slate-200 hover:bg-slate-300 text-slate-700 rounded-lg text-xs font-semibold">
+            Domyślne
+          </button>
+        </div>
+      </div>
+
+      <!-- Sekcja Kopia zapasowa (JSON) -->
+      <div class="mb-6 bg-blue-50/60 border border-blue-200 rounded-xl p-3.5 space-y-2">
+        <h3 class="font-bold text-sm text-slate-700 flex items-center gap-1.5">
+          <i class="fa-solid fa-file-export text-blue-600"></i>Kopia zapasowa (JSON)
+        </h3>
+        <div class="flex gap-2">
+          <button type="button" onclick="exportBackupJson()" class="flex-1 bg-blue-600 hover:bg-blue-700 text-white py-2 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5">
+            <i class="fa-solid fa-download"></i>Eksportuj kopię (JSON)
+          </button>
+          <label class="flex-1 bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 py-2 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer">
+            <i class="fa-solid fa-upload"></i>Importuj z pliku JSON
+            <input id="importJsonInput" type="file" accept=".json,application/json" onchange="importBackupJson(event)" class="hidden" />
+          </label>
+        </div>
+        <p id="backupStatus" class="text-[11px] text-slate-500 hidden"></p>
+      </div>
+
+      <!-- Sekcja Lokalizacje -->
+      <div class="mb-6">
+        <h3 class="font-bold text-sm text-slate-700 mb-2">Lokalizacje przechowywania</h3>
+        <div class="flex gap-2 mb-2">
+          <input id="newLocationInput" type="text" placeholder="Nowa lokalizacja..." class="flex-1 p-2 border rounded-lg text-sm" />
+          <button onclick="addDictItem('locations', 'newLocationInput')" class="bg-emerald-600 text-white px-3 rounded-lg text-sm font-semibold">Dodaj</button>
+        </div>
+        <div id="locationsList" class="space-y-1.5"></div>
+      </div>
+
+      <!-- Sekcja Kategorie -->
+      <div>
+        <h3 class="font-bold text-sm text-slate-700 mb-2">Kategorie / Typy produktów</h3>
+        <div class="flex gap-2 mb-2">
+          <input id="newCategoryInput" type="text" placeholder="Nowa kategoria..." class="flex-1 p-2 border rounded-lg text-sm" />
+          <button onclick="addDictItem('categories', 'newCategoryInput')" class="bg-emerald-600 text-white px-3 rounded-lg text-sm font-semibold">Dodaj</button>
+        </div>
+        <div id="categoriesList" class="space-y-1.5"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Logika Firebase Realtime Database + Auth -->
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+    import {
+      getDatabase, ref, get, onValue, push, set, update, remove, runTransaction
+    } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
+    import {
+      getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signInAnonymously, signOut
+    } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+
+    const DEFAULT_CFG = {
+      databaseURL: "https://magazyn-test-c5964-default-rtdb.europe-west1.firebasedatabase.app/",
+      authMode: "public",
+      apiKey: ""
+    };
+
+    function loadFirebaseCfg() {
+      try {
+        const saved = JSON.parse(localStorage.getItem('magazyn_firebase_cfg') || 'null');
+        if (saved && saved.databaseURL) {
+          return { ...DEFAULT_CFG, ...saved };
+        }
+      } catch {}
+      return { ...DEFAULT_CFG };
+    }
+
+    const activeCfg = loadFirebaseCfg();
+
+    document.getElementById('cfgDbUrl').value = activeCfg.databaseURL;
+    document.getElementById('cfgAuthMode').value = activeCfg.authMode;
+    document.getElementById('cfgApiKey').value = activeCfg.apiKey || '';
+
+    window.toggleCfgApiKey = () => {
+      const mode = document.getElementById('cfgAuthMode').value;
+      document.getElementById('cfgApiKeyWrap').classList.toggle('hidden', mode === 'public');
+    };
+    window.toggleCfgApiKey();
+
+    window.saveFirebaseConfig = () => {
+      const databaseURL = document.getElementById('cfgDbUrl').value.trim();
+      const authMode = document.getElementById('cfgAuthMode').value;
+      const apiKey = document.getElementById('cfgApiKey').value.trim();
+      if (!databaseURL) {
+        alert("Podaj adres bazy Firebase (Database URL).");
+        return;
+      }
+      if (authMode !== 'public' && !apiKey) {
+        alert("Dla wybranego sposobu logowania podaj Web API Key.");
+        return;
+      }
+      localStorage.setItem('magazyn_firebase_cfg', JSON.stringify({ databaseURL, authMode, apiKey }));
+      location.reload();
+    };
+
+    window.resetFirebaseConfig = () => {
+      if (confirm("Przywrócić domyślny adres bazy i tryb publiczny?")) {
+        localStorage.removeItem('magazyn_firebase_cfg');
+        location.reload();
+      }
+    };
+
+    const firebaseAppConfig = { databaseURL: activeCfg.databaseURL };
+    if (activeCfg.apiKey) firebaseAppConfig.apiKey = activeCfg.apiKey;
+
+    const app = initializeApp(firebaseAppConfig);
+    const db = getDatabase(app);
+    let auth = null;
+
+    let dataInitialized = false;
+    let products = [];
+    let locations = [];
+    let categories = [];
+    let currentTab = 'inventory';
+    let expandedGroups = new Set();
+    let lastShoppingGroups = [];
+    let html5QrCode = null;
+
+    const DEFAULT_LOCATIONS = ["Lodówka", "Szafa w przedpokoju", "Składzik", "Szafka przy lodówce", "Szafka nad zlewem", "Zamrażarka"];
+    const DEFAULT_CATEGORIES = ["Nabiał", "Mięso", "Warzywa", "Owoce", "Pieczywo", "Sypkie", "Napoje", "Chemia"];
+
+    function showBackupStatus(msg, isError = false) {
+      const el = document.getElementById('backupStatus');
+      el.textContent = msg;
+      el.className = `text-[11px] mt-1 ${isError ? 'text-red-600' : 'text-emerald-700'}`;
+      el.classList.remove('hidden');
+      setTimeout(() => { el.classList.add('hidden'); }, 4000);
+    }
+
+    window.exportBackupJson = async () => {
+      try {
+        showBackupStatus("Przygotowuję kopię zapasową...");
+        const [prodSnap, locSnap, catSnap] = await Promise.all([
+          get(ref(db, 'products')),
+          get(ref(db, 'locations')),
+          get(ref(db, 'categories'))
+        ]);
+
+        const backup = {
+          exportedAt: new Date().toISOString(),
+          products: prodSnap.val() || {},
+          locations: locSnap.val() || {},
+          categories: catSnap.val() || {}
+        };
+
+        const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        const dateStr = new Date().toISOString().split('T')[0];
+        a.href = url;
+        a.download = `domowy-magazyn-backup-${dateStr}.json`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+        showBackupStatus("Kopia zapasowa została pobrana!");
+      } catch (err) {
+        showBackupStatus("Błąd eksportu: " + err.message, true);
+      }
+    };
+
+    window.importBackupJson = async (event) => {
+      const file = event.target.files?.[0];
+      if (!file) return;
+      try {
+        const text = await file.text();
+        const data = JSON.parse(text);
+        if (typeof data !== 'object' || data === null) {
+          throw new Error("Nieprawidłowy format pliku JSON.");
+        }
+        const ok = confirm("Import zastąpi obecne dane w bazie Firebase (produkty, lokalizacje i kategorie). Kontynuować?");
+        if (!ok) {
+          event.target.value = '';
+          return;
+        }
+        showBackupStatus("Importuję dane do Firebase...");
+        const updates = [];
+        if (data.products !== undefined) updates.push(set(ref(db, 'products'), data.products));
+        if (data.locations !== undefined) updates.push(set(ref(db, 'locations'), data.locations));
+        if (data.categories !== undefined) updates.push(set(ref(db, 'categories'), data.categories));
+        await Promise.all(updates);
+        showBackupStatus("Zaimportowano kopię zapasową!");
+      } catch (err) {
+        showBackupStatus("Błąd importu: " + err.message, true);
+      } finally {
+        event.target.value = '';
+      }
+    };
+
+    async function initDictionary(node, defaults) {
+      const nodeRef = ref(db, node);
+      try {
+        const snap = await get(nodeRef);
+        if (!snap.exists()) {
+          for (const name of defaults) {
+            await push(nodeRef, { name });
+          }
+        }
+      } catch (err) {
+        console.error(`Błąd inicjalizacji ${node}:`, err);
+      }
+    }
+
+    function startDataListeners() {
+      if (dataInitialized) return;
+      dataInitialized = true;
+
+      initDictionary('locations', DEFAULT_LOCATIONS);
+      initDictionary('categories', DEFAULT_CATEGORIES);
+
+      onValue(ref(db, 'products'), (snapshot) => {
+        const data = snapshot.val() || {};
+        products = Object.entries(data).map(([id, val]) => ({ id, ...val }));
+        render();
+      }, (error) => {
+        document.getElementById('productList').innerHTML =
+          `<div class="bg-red-50 text-red-700 p-4 rounded-lg text-sm">Błąd połączenia z Firebase: ${error.message}</div>`;
+      });
+
+      onValue(ref(db, 'locations'), (snapshot) => {
+        const data = snapshot.val() || {};
+        locations = Object.entries(data)
+          .map(([id, val]) => ({ id, name: val.name || val }))
+          .sort((a, b) => a.name.localeCompare(b.name, 'pl'));
+        renderDictSelects();
+        renderDictLists();
+      });
+
+      onValue(ref(db, 'categories'), (snapshot) => {
+        const data = snapshot.val() || {};
+        categories = Object.entries(data)
+          .map(([id, val]) => ({ id, name: val.name || val }))
+          .sort((a, b) => a.name.localeCompare(b.name, 'pl'));
+        renderDictSelects();
+        renderDictLists();
+      });
+    }
+
+    if (activeCfg.authMode === 'public') {
+      startDataListeners();
+    } else {
+      auth = getAuth(app);
+      if (activeCfg.authMode === 'anonymous') {
+        signInAnonymously(auth)
+          .then(() => startDataListeners())
+          .catch((err) => {
+            document.getElementById('productList').innerHTML =
+              `<div class="bg-red-50 text-red-700 p-4 rounded-lg text-sm">Błąd logowania anonimowego: ${err.message}</div>`;
+          });
+      } else if (activeCfg.authMode === 'email') {
+        document.getElementById('appContent').classList.add('hidden');
+        document.getElementById('authGate').classList.remove('hidden');
+
+        onAuthStateChanged(auth, (user) => {
+          if (user) {
+            document.getElementById('authGate').classList.add('hidden');
+            document.getElementById('appContent').classList.remove('hidden');
+            document.getElementById('logoutBtn').classList.remove('hidden');
+            startDataListeners();
+          } else {
+            document.getElementById('authGate').classList.remove('hidden');
+            document.getElementById('appContent').classList.add('hidden');
+            document.getElementById('logoutBtn').classList.add('hidden');
+          }
+        });
+      }
+    }
+
+    document.getElementById('authForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const email = document.getElementById('authEmail').value.trim();
+      const pass = document.getElementById('authPassword').value;
+      const errEl = document.getElementById('authError');
+      errEl.classList.add('hidden');
+      try {
+        await signInWithEmailAndPassword(auth, email, pass);
+      } catch (err) {
+        errEl.textContent = "Błąd logowania: " + err.message;
+        errEl.classList.remove('hidden');
+      }
+    });
+
+    window.registerUser = async () => {
+      const email = document.getElementById('authEmail').value.trim();
+      const pass = document.getElementById('authPassword').value;
+      const errEl = document.getElementById('authError');
+      errEl.classList.add('hidden');
+      if (!email || !pass) {
+        errEl.textContent = "Podaj e-mail i hasło.";
+        errEl.classList.remove('hidden');
+        return;
+      }
+      try {
+        await createUserWithEmailAndPassword(auth, email, pass);
+      } catch (err) {
+        errEl.textContent = "Błąd rejestracji: " + err.message;
+        errEl.classList.remove('hidden');
+      }
+    };
+
+    window.logoutUser = async () => {
+      if (auth) await signOut(auth);
+      location.reload();
+    };
+
+    function renderDictSelects() {
+      const locSelect = document.getElementById('location');
+      const catSelect = document.getElementById('category');
+      const curLoc = locSelect.value;
+      const curCat = catSelect.value;
+
+      locSelect.innerHTML = `<option value="">-- Wybierz --</option>` +
+        locations.map(l => `<option value="${escapeHtml(l.name)}">${escapeHtml(l.name)}</option>`).join('');
+      catSelect.innerHTML = `<option value="">-- Wybierz --</option>` +
+        categories.map(c => `<option value="${escapeHtml(c.name)}">${escapeHtml(c.name)}</option>`).join('');
+
+      if (curLoc) locSelect.value = curLoc;
+      if (curCat) catSelect.value = curCat;
+    }
+
+    function renderDictLists() {
+      const locContainer = document.getElementById('locationsList');
+      const catContainer = document.getElementById('categoriesList');
+
+      locContainer.innerHTML = locations.map(item => dictRowHtml('locations', item)).join('') || '<p class="text-xs text-slate-400">Brak wpisów.</p>';
+      catContainer.innerHTML = categories.map(item => dictRowHtml('categories', item)).join('') || '<p class="text-xs text-slate-400">Brak wpisów.</p>';
+    }
+
+    function dictRowHtml(node, item) {
+      const safeName = item.name.replace(/'/g, "\\'");
+      return `
+        <div class="flex justify-between items-center bg-slate-50 border rounded-lg px-3 py-1.5 text-sm">
+          <span>${escapeHtml(item.name)}</span>
+          <div class="flex gap-2">
+            <button onclick="editDictItem('${node}', '${item.id}', '${safeName}')" class="text-blue-600 hover:text-blue-800" title="Edytuj">
+              <i class="fa-solid fa-pen"></i>
+            </button>
+            <button onclick="deleteDictItem('${node}', '${item.id}')" class="text-red-500 hover:text-red-700" title="Usuń">
+              <i class="fa-solid fa-trash"></i>
+            </button>
+          </div>
+        </div>
+      `;
+    }
+
+    function escapeHtml(str) {
+      return String(str || '').replace(/[&<>"']/g, m => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[m]));
+    }
+
+    window.addDictItem = async (node, inputId) => {
+      const input = document.getElementById(inputId);
+      const val = input.value.trim();
+      if (!val) return;
+      await push(ref(db, node), { name: val });
+      input.value = '';
+    };
+
+    window.editDictItem = async (node, id, oldName) => {
+      const newName = prompt("Nowa nazwa:", oldName);
+      if (newName && newName.trim() && newName.trim() !== oldName) {
+        const trimmed = newName.trim();
+        await update(ref(db, `${node}/${id}`), { name: trimmed });
+        const field = node === 'locations' ? 'location' : 'category';
+        products.filter(p => p[field] === oldName).forEach(p => {
+          update(ref(db, `products/${p.id}`), { [field]: trimmed });
+        });
+      }
+    };
+
+    window.deleteDictItem = async (node, id) => {
+      if (confirm("Usunąć tę pozycję z listy?")) {
+        await remove(ref(db, `${node}/${id}`));
+      }
+    };
+
+    window.openSettingsModal = () => document.getElementById('settingsModal').classList.remove('hidden');
+    window.closeSettingsModal = () => document.getElementById('settingsModal').classList.add('hidden');
+
+    window.switchTab = (tab) => {
+      currentTab = tab;
+      document.getElementById('tab-inventory').className = tab === 'inventory'
+        ? "flex-1 py-2 rounded-lg font-semibold bg-emerald-600 text-white shadow text-sm sm:text-base"
+        : "flex-1 py-2 rounded-lg font-semibold bg-white text-slate-700 shadow text-sm sm:text-base";
+      document.getElementById('tab-shopping').className = tab === 'shopping'
+        ? "flex-1 py-2 rounded-lg font-semibold bg-emerald-600 text-white shadow text-sm sm:text-base"
+        : "flex-1 py-2 rounded-lg font-semibold bg-white text-slate-700 shadow text-sm sm:text-base";
+      render();
+    };
+
+    window.toggleGroup = (key) => {
+      if (expandedGroups.has(key)) {
+        expandedGroups.delete(key);
+      } else {
+        expandedGroups.add(key);
+      }
+      render();
+    };
+
+    function buildShoppingListText() {
+      if (lastShoppingGroups.length === 0) return "";
+      const todayStr = new Date().toLocaleDateString('pl-PL');
+      const lines = [`Lista zakupów (${todayStr}):`, ""];
+      for (const g of lastShoppingGroups) {
+        const variantInfo = g.variants.length ? ` (${g.variants.join(', ')})` : '';
+        const unitStr = g.sameUnit ? ` ${g.unit}` : '';
+        const missing = g.maxMinStock > g.totalQty
+          ? ` — dokup min. ${Number((g.maxMinStock - g.totalQty).toFixed(2))}${unitStr}`
+          : '';
+        lines.push(`• ${g.name}${variantInfo} [stan: ${g.totalQty}${unitStr} / min: ${g.maxMinStock}${unitStr}]${missing}`);
+      }
+      return lines.join('\n');
+    }
+
+    function showCopyFeedback(msg) {
+      const el = document.getElementById('copyFeedback');
+      const prev = `<i class="fa-solid fa-basket-shopping mr-1"></i>Gotowe do wysłania`;
+      el.innerHTML = `<i class="fa-solid fa-check text-emerald-600 mr-1"></i>${msg}`;
+      setTimeout(() => { el.innerHTML = prev; }, 2500);
+    }
+
+    window.copyShoppingList = async () => {
+      const text = buildShoppingListText();
+      if (!text) return;
+      try {
+        await navigator.clipboard.writeText(text);
+        showCopyFeedback("Skopiowano do schowka!");
+      } catch {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+        showCopyFeedback("Skopiowano do schowka!");
+      }
+    };
+
+    window.shareShoppingList = async () => {
+      const text = buildShoppingListText();
+      if (!text) return;
+      if (navigator.share) {
+        try {
+          await navigator.share({ title: 'Lista zakupów', text });
+          return;
+        } catch (err) {
+          if (err.name === 'AbortError') return;
+        }
+      }
+      window.copyShoppingList();
+    };
+
+    window.render = () => {
+      const q = document.getElementById('searchInput').value.toLowerCase();
+      const sortBy = document.getElementById('sortSelect').value;
+      const today = new Date().toISOString().split('T')[0];
+
+      const groupsMap = new Map();
+      for (const p of products) {
+        const key = (p.name || 'Bez nazwy').trim().toLowerCase();
+        if (!groupsMap.has(key)) {
+          groupsMap.set(key, {
+            key,
+            name: (p.name || 'Bez nazwy').trim(),
+            category: p.category || '',
+            unit: p.unit || 'szt',
+            items: []
+          });
+        }
+        const g = groupsMap.get(key);
+        g.items.push(p);
+        if (!g.category && p.category) g.category = p.category;
+      }
+
+      let allGroups = Array.from(groupsMap.values()).map(g => {
+        g.items.sort((a, b) => (a.expiryDate || '9999-12-31').localeCompare(b.expiryDate || '9999-12-31'));
+        g.totalQty = Number(g.items.reduce((sum, i) => sum + (Number(i.quantity) || 0), 0).toFixed(2));
+        g.maxMinStock = Math.max(...g.items.map(i => Number(i.minStock) || 0), 0);
+        g.isLow = g.totalQty <= g.maxMinStock;
+        g.earliestExpiry = g.items.find(i => i.expiryDate)?.expiryDate || '';
+        g.hasExpired = g.items.some(i => i.expiryDate && i.expiryDate < today && Number(i.quantity) > 0);
+        g.locations = [...new Set(g.items.map(i => i.location).filter(Boolean))];
+        g.variants = [...new Set(g.items.map(i => i.variant).filter(Boolean))];
+        g.sameUnit = new Set(g.items.map(i => i.unit || 'szt')).size === 1;
+        return g;
+      });
+
+      const shoppingGroups = allGroups.filter(g => g.isLow);
+      lastShoppingGroups = shoppingGroups;
+
+      document.getElementById('count-all').textContent = allGroups.length;
+      document.getElementById('count-shop').textContent = shoppingGroups.length;
+
+      const actionsBar = document.getElementById('shoppingActions');
+      if (currentTab === 'shopping' && shoppingGroups.length > 0) {
+        actionsBar.classList.remove('hidden');
+      } else {
+        actionsBar.classList.add('hidden');
+      }
+
+      let list = currentTab === 'shopping' ? shoppingGroups : allGroups;
+
+      if (q) {
+        list = list.filter(g =>
+          g.name.toLowerCase().includes(q) ||
+          g.category.toLowerCase().includes(q) ||
+          g.items.some(i =>
+            (i.variant || '').toLowerCase().includes(q) ||
+            (i.location || '').toLowerCase().includes(q) ||
+            (i.barcode || '').includes(q)
+          )
+        );
+      }
+
+      list.sort((a, b) => {
+        if (sortBy === 'name') {
+          return a.name.localeCompare(b.name, 'pl');
+        }
+        if (sortBy === 'location') {
+          const la = a.locations[0] || 'zzz';
+          const lb = b.locations[0] || 'zzz';
+          const cmp = la.localeCompare(lb, 'pl');
+          return cmp !== 0 ? cmp : a.name.localeCompare(b.name, 'pl');
+        }
+        const da = a.earliestExpiry || '9999-12-31';
+        const dbDate = b.earliestExpiry || '9999-12-31';
+        return da.localeCompare(dbDate);
+      });
+
+      const container = document.getElementById('productList');
+      if (list.length === 0) {
+        container.innerHTML = `<div class="text-center text-slate-400 py-10">Brak produktów w tym widoku.</div>`;
+        return;
+      }
+
+      container.innerHTML = list.map(g => {
+        const isExpanded = expandedGroups.has(g.key) || !!q;
+        const borderClass = g.hasExpired ? 'border-l-4 border-red-600' : (g.isLow ? 'border-l-4 border-amber-500' : 'border-l-4 border-emerald-500');
+        const safeKey = g.key.replace(/'/g, "\\'");
+        const firstItemJson = escapeHtml(JSON.stringify(g.items[0]));
+
+        const qtyBadge = g.sameUnit
+          ? `<div class="text-lg font-bold text-slate-800 leading-none">${g.totalQty} <span class="text-xs font-medium text-slate-500">${escapeHtml(g.unit)}</span></div>`
+          : `<div class="text-xs font-bold text-slate-700">${g.items.length} partii</div>`;
+
+        return `
+          <div class="bg-white rounded-xl shadow-sm ${borderClass} overflow-hidden">
+            <div onclick="toggleGroup('${safeKey}')" class="p-3.5 cursor-pointer hover:bg-slate-50 transition flex justify-between items-center gap-3">
+              <div class="flex-1 min-w-0">
+                <div class="flex items-center gap-1.5 flex-wrap">
+                  <i class="fa-solid ${isExpanded ? 'fa-chevron-down' : 'fa-chevron-right'} text-slate-400 text-xs mr-1"></i>
+                  <h3 class="font-bold text-slate-800 text-base truncate">${escapeHtml(g.name)}</h3>
+                  ${g.category ? `<span class="text-[11px] bg-slate-100 text-slate-600 px-2 py-0.5 rounded-full">${escapeHtml(g.category)}</span>` : ''}
+                  ${g.items.length > 1 ? `<span class="text-[11px] bg-indigo-50 text-indigo-700 font-semibold px-2 py-0.5 rounded-full">${g.items.length} partie</span>` : ''}
+                  ${g.hasExpired ? `<span class="text-[11px] bg-red-100 text-red-700 px-2 py-0.5 rounded-full font-semibold">Przeterminowane</span>` : ''}
+                  ${g.isLow ? `<span class="text-[11px] bg-amber-100 text-amber-800 px-2 py-0.5 rounded-full font-semibold">Dokup</span>` : ''}
+                </div>
+
+                <div class="text-xs text-slate-500 mt-1 flex flex-wrap gap-x-3 gap-y-0.5">
+                  ${g.variants.length ? `<span><i class="fa-solid fa-tags mr-1 text-blue-500"></i>${g.variants.map(escapeHtml).join(', ')}</span>` : ''}
+                  <span><i class="fa-solid fa-location-dot mr-1"></i>${g.locations.length ? g.locations.map(escapeHtml).join(', ') : 'Brak'}</span>
+                  <span><i class="fa-regular fa-calendar mr-1"></i>Najbliższa: <b>${escapeHtml(g.earliestExpiry || '—')}</b></span>
+                </div>
+              </div>
+
+              <div class="text-right shrink-0">
+                ${qtyBadge}
+                <div class="text-[10px] text-slate-400 mt-0.5">min: ${g.maxMinStock}</div>
+              </div>
+            </div>
+
+            ${isExpanded ? `
+              <div class="border-t border-slate-100 bg-slate-50/70 divide-y divide-slate-200/70">
+                ${g.items.map(p => {
+                  const isExp = p.expiryDate && p.expiryDate < today && Number(p.quantity) > 0;
+                  const pJson = escapeHtml(JSON.stringify(p));
+                  return `
+                    <div class="px-3.5 py-2.5 flex justify-between items-center gap-2 text-sm">
+                      <div class="flex-1 min-w-0">
+                        <div class="flex items-center gap-1.5 flex-wrap">
+                          <span class="font-semibold text-slate-700">
+                            ${p.variant ? `<span class="bg-blue-100 text-blue-800 text-xs px-2 py-0.5 rounded-full mr-1">${escapeHtml(p.variant)}</span>` : '<span class="text-slate-500 text-xs italic">Standard</span>'}
+                          </span>
+                          ${isExp ? `<span class="text-[10px] bg-red-100 text-red-700 px-1.5 py-0.5 rounded font-semibold">Po terminie</span>` : ''}
+                        </div>
+                        <div class="text-[11px] text-slate-500 mt-0.5 flex flex-wrap gap-x-2.5">
+                          <span><i class="fa-solid fa-location-dot mr-1"></i>${escapeHtml(p.location || 'Brak')}</span>
+                          <span><i class="fa-regular fa-calendar mr-1"></i><b>${escapeHtml(p.expiryDate || '—')}</b></span>
+                        </div>
+                      </div>
+
+                      <div class="flex items-center gap-1">
+                        <button onclick="event.stopPropagation(); changeQty('${p.id}', -1)" class="w-7 h-7 rounded bg-white border border-slate-300 hover:bg-slate-100 font-bold">-</button>
+                        <div class="text-center min-w-[40px]">
+                          <div class="font-bold text-xs">${p.quantity}</div>
+                          <div class="text-[10px] text-slate-500">${escapeHtml(p.unit || 'szt')}</div>
+                        </div>
+                        <button onclick="event.stopPropagation(); changeQty('${p.id}', 1)" class="w-7 h-7 rounded bg-white border border-slate-300 hover:bg-slate-100 font-bold">+</button>
+                      </div>
+
+                      <div class="flex items-center gap-1">
+                        <button onclick='event.stopPropagation(); editProduct(${pJson})' class="text-blue-600 text-xs p-1" title="Edytuj"><i class="fa-solid fa-pen"></i></button>
+                        <button onclick="event.stopPropagation(); deleteProduct('${p.id}')" class="text-red-500 text-xs p-1" title="Usuń"><i class="fa-solid fa-trash"></i></button>
+                      </div>
+                    </div>
+                  `;
+                }).join('')}
+
+                <div class="px-3.5 py-2 flex justify-end">
+                  <button onclick='event.stopPropagation(); duplicateProduct(${firstItemJson})' class="text-xs font-semibold text-emerald-700 hover:text-emerald-900 bg-emerald-50 hover:bg-emerald-100 px-3 py-1 rounded-lg border border-emerald-200">
+                    <i class="fa-solid fa-plus mr-1"></i>Dodaj kolejną partię / wariant
+                  </button>
+                </div>
+              </div>
+            ` : ''}
+          </div>
+        `;
+      }).join('');
+    };
+
+    window.changeQty = async (id, delta) => {
+      const qtyRef = ref(db, `products/${id}/quantity`);
+      await runTransaction(qtyRef, (currentQty) => {
+        const next = (Number(currentQty) || 0) + delta;
+        return next < 0 ? 0 : Number(next.toFixed(2));
+      });
+    };
+
+    window.deleteProduct = async (id) => {
+      if (confirm("Usunąć tę partię produktu z magazynu?")) {
+        await remove(ref(db, `products/${id}`));
+      }
+    };
+
+    window.openModal = () => {
+      document.getElementById('productForm').reset();
+      document.getElementById('editId').value = '';
+      document.getElementById('addedDate').value = new Date().toISOString().split('T')[0];
+      document.getElementById('offStatus').textContent = '';
+      document.getElementById('modalTitle').textContent = 'Dodaj produkt';
+      renderDictSelects();
+      document.getElementById('productModal').classList.remove('hidden');
+    };
+
+    window.closeModal = () => {
+      stopScanner();
+      document.getElementById('productModal').classList.add('hidden');
+    };
+
+    window.editProduct = (p) => {
+      openModal();
+      document.getElementById('modalTitle').textContent = 'Edytuj partię';
+      document.getElementById('editId').value = p.id;
+      document.getElementById('barcode').value = p.barcode || '';
+      document.getElementById('name').value = p.name || '';
+      document.getElementById('variant').value = p.variant || '';
+      document.getElementById('category').value = p.category || '';
+      document.getElementById('location').value = p.location || '';
+      document.getElementById('quantity').value = p.quantity ?? 1;
+      document.getElementById('unit').value = p.unit || 'szt';
+      document.getElementById('minStock').value = p.minStock ?? 1;
+      document.getElementById('expiryDate').value = p.expiryDate || '';
+      document.getElementById('addedDate').value = p.addedDate || '';
+    };
+
+    window.duplicateProduct = (p) => {
+      openModal();
+      document.getElementById('modalTitle').textContent = `Nowa partia: ${p.name}`;
+      document.getElementById('editId').value = '';
+      document.getElementById('barcode').value = p.barcode || '';
+      document.getElementById('name').value = p.name || '';
+      document.getElementById('variant').value = p.variant || '';
+      document.getElementById('category').value = p.category || '';
+      document.getElementById('location').value = p.location || '';
+      document.getElementById('quantity').value = 1;
+      document.getElementById('unit').value = p.unit || 'szt';
+      document.getElementById('minStock').value = p.minStock ?? 1;
+      document.getElementById('expiryDate').value = '';
+      document.getElementById('addedDate').value = new Date().toISOString().split('T')[0];
+    };
+
+    document.getElementById('productForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const id = document.getElementById('editId').value;
+      const nameVal = document.getElementById('name').value.trim();
+      const data = {
+        barcode: document.getElementById('barcode').value.trim(),
+        name: nameVal,
+        variant: document.getElementById('variant').value.trim(),
+        category: document.getElementById('category').value.trim(),
+        location: document.getElementById('location').value.trim(),
+        quantity: Number(document.getElementById('quantity').value),
+        unit: document.getElementById('unit').value,
+        minStock: Number(document.getElementById('minStock').value),
+        expiryDate: document.getElementById('expiryDate').value,
+        addedDate: document.getElementById('addedDate').value || new Date().toISOString().split('T')[0]
+      };
+
+      if (id) {
+        await set(ref(db, `products/${id}`), data);
+      } else {
+        await push(ref(db, 'products'), data);
+      }
+      expandedGroups.add(nameVal.toLowerCase());
+      closeModal();
+    });
+
+    // Wielostopniowe wyszukiwanie produktu: Open Food Facts -> Open Products Facts -> Google
+    window.lookupOpenFoodFacts = async () => {
+      const code = document.getElementById('barcode').value.trim();
+      const status = document.getElementById('offStatus');
+      if (!code) { status.textContent = "Wpisz lub zeskanuj kod."; return; }
+
+      status.innerHTML = "Szukam w Open Food Facts...";
+      status.className = "text-xs text-slate-500 mt-1";
+
+      const applyProduct = async (name, categoryRaw) => {
+        if (name) document.getElementById('name').value = name;
+        if (categoryRaw) {
+          const firstCat = categoryRaw.split(',')[0].trim();
+          const catSelect = document.getElementById('category');
+          const exists = Array.from(catSelect.options).some(opt => opt.value.toLowerCase() === firstCat.toLowerCase());
+          if (!exists && firstCat) {
+            await push(ref(db, 'categories'), { name: firstCat });
+          }
+          catSelect.value = firstCat;
+        }
+      };
+
+      try {
+        // 1. Open Food Facts
+        let res = await fetch(`https://world.openfoodfacts.org/api/v2/product/${code}.json`);
+        let json = await res.json();
+        if (json.status === 1 && json.product) {
+          await applyProduct(json.product.product_name_pl || json.product.product_name || '', json.product.categories);
+          status.textContent = "Znaleziono w Open Food Facts!";
+          status.className = "text-xs text-emerald-600 mt-1";
+          return;
+        }
+
+        // 2. Fallback: Open Products Facts
+        status.textContent = "Brak w Open Food Facts, sprawdzam Open Products Facts...";
+        res = await fetch(`https://world.openproductsfacts.org/api/v2/product/${code}.json`);
+        json = await res.json();
+        if (json.status === 1 && json.product) {
+          await applyProduct(json.product.product_name_pl || json.product.product_name || '', json.product.categories);
+          status.textContent = "Znaleziono w Open Products Facts!";
+          status.className = "text-xs text-emerald-600 mt-1";
+          return;
+        }
+
+        // 3. Fallback: Link do wyszukiwania w Google
+        status.innerHTML = `Nie znaleziono w darmowych bazach. <a href="https://www.google.com/search?q=${encodeURIComponent(code)}" target="_blank" class="underline text-blue-600 font-semibold">Szukaj "${escapeHtml(code)}" w Google →</a>`;
+        status.className = "text-xs text-amber-700 mt-1";
+      } catch (err) {
+        status.innerHTML = `Błąd połączenia z bazą. <a href="https://www.google.com/search?q=${encodeURIComponent(code)}" target="_blank" class="underline text-blue-600 font-semibold">Szukaj "${escapeHtml(code)}" w Google →</a>`;
+        status.className = "text-xs text-red-600 mt-1";
+      }
+    };
+
+    // Pomocnicza funkcja obracająca obraz (canvas) dla kodów ułożonych do góry nogami / pionowo
+    function rotateImageFile(file, degrees) {
+      return new Promise((resolve, reject) => {
+        const img = new Image();
+        img.onload = () => {
+          const canvas = document.createElement('canvas');
+          const ctx = canvas.getContext('2d');
+          if (degrees === 90 || degrees === 270) {
+            canvas.width = img.height;
+            canvas.height = img.width;
+          } else {
+            canvas.width = img.width;
+            canvas.height = img.height;
+          }
+          ctx.translate(canvas.width / 2, canvas.height / 2);
+          ctx.rotate((degrees * Math.PI) / 180);
+          ctx.drawImage(img, -img.width / 2, -img.height / 2);
+          canvas.toBlob((blob) => {
+            if (!blob) return reject(new Error("Błąd konwersji obrazu"));
+            resolve(new File([blob], file.name, { type: "image/jpeg" }));
+          }, "image/jpeg", 0.92);
+        };
+        img.onerror = reject;
+        img.src = URL.createObjectURL(file);
+      });
+    }
+
+    // Odczyt kodu kreskowego ze zdjęcia z próbą obrotu (0°, 180°, 90°, 270°)
+    window.scanBarcodeFromFile = async (event) => {
+      const file = event.target.files?.[0];
+      const status = document.getElementById('offStatus');
+      if (!file) return;
+
+      stopScanner();
+      const angles = [0, 180, 90, 270];
+      let foundCode = null;
+
+      for (const angle of angles) {
+        status.textContent = angle === 0
+          ? "Odczytuję kod ze zdjęcia..."
+          : `Obracam zdjęcie (${angle}°) i szukam kodu...`;
+        status.className = "text-xs text-slate-500 mt-1";
+
+        try {
+          const testFile = angle === 0 ? file : await rotateImageFile(file, angle);
+          const fileScanner = new Html5Qrcode("fileReaderTemp");
+          const decodedText = await fileScanner.scanFile(testFile, false);
+          fileScanner.clear();
+          if (decodedText) {
+            foundCode = decodedText;
+            break;
+          }
+        } catch {
+          // Próbujemy kolejnego kąta obrotu
+        }
+      }
+
+      if (foundCode) {
+        document.getElementById('barcode').value = foundCode;
+        status.textContent = `Odczytano kod: ${foundCode}`;
+        status.className = "text-xs text-emerald-600 mt-1";
+        window.lookupOpenFoodFacts();
+      } else {
+        status.textContent = "Nie udało się odczytać kodu (spróbuj wykadrować sam kod kreskowy).";
+        status.className = "text-xs text-red-600 mt-1";
+      }
+      event.target.value = '';
+    };
+
+    window.startScanner = () => {
+      document.getElementById('scannerContainer').classList.remove('hidden');
+      html5QrCode = new Html5Qrcode("reader");
+      html5QrCode.start(
+        { facingMode: "environment" },
+        { fps: 10, qrbox: { width: 250, height: 150 } },
+        (decodedText) => {
+          document.getElementById('barcode').value = decodedText;
+          stopScanner();
+          lookupOpenFoodFacts();
+        },
+        () => {}
+      ).catch(() => {
+        document.getElementById('offStatus').textContent = "Brak dostępu do kamery (wymagane HTTPS).";
+      });
+    };
+
+    window.stopScanner = () => {
+      if (html5QrCode && html5QrCode.isScanning) {
+        html5QrCode.stop().then(() => {
+          document.getElementById('scannerContainer').classList.add('hidden');
+        }).catch(() => {});
+      } else {
+        document.getElementById('scannerContainer').classList.add('hidden');
+      }
+    };
+  </script>
+</body>
+</html>
