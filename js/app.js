@@ -13,7 +13,7 @@ import {
   openReceiptModal, closeReceiptModal, cancelAndClearReceipt,
   applyDefaultLocationToAllReceiptItems, processReceiptImage,
   onReceiptVariantInput, pickReceiptVariantSuggestion, hideReceiptVariantSuggestions,
-  adjustReceiptQty, startReceiptBarcodeScanner, stopReceiptScanner,
+  adjustReceiptQty, startReceiptBarcodeScanner, captureReceiptBarcodeSnapshot, stopReceiptScanner,
   scanReceiptItemBarcodeFile, scanReceiptItemExpiry,
   renderReceiptItems, addEmptyReceiptItem, saveReceiptItemsToFirebase
 } from './receipt.js';
@@ -42,7 +42,7 @@ Object.assign(window, {
   openReceiptModal, closeReceiptModal, cancelAndClearReceipt,
   applyDefaultLocationToAllReceiptItems, processReceiptImage,
   onReceiptVariantInput, pickReceiptVariantSuggestion, hideReceiptVariantSuggestions,
-  adjustReceiptQty, startReceiptBarcodeScanner, stopReceiptScanner,
+  adjustReceiptQty, startReceiptBarcodeScanner, captureReceiptBarcodeSnapshot, stopReceiptScanner,
   scanReceiptItemBarcodeFile, scanReceiptItemExpiry,
   renderReceiptItems, addEmptyReceiptItem, saveReceiptItemsToFirebase,
   openSettingsModal, closeSettingsModal,
