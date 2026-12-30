@@ -62,6 +62,84 @@ export function clearSearch() {
   render();
 }
 
+export function onNameInput() {
+  const input = document.getElementById('name');
+  const box = document.getElementById('nameSuggestions');
+  if (!input || !box) return;
+
+  const q = input.value.trim().toLowerCase();
+  if (q.length === 0) {
+    box.classList.add('hidden');
+    return;
+  }
+
+  const uniqueMap = new Map();
+  for (const p of state.products) {
+    const name = (p.name || '').trim();
+    if (!name) continue;
+    const key = name.toLowerCase();
+    if (!key.includes(q)) continue;
+    if (!uniqueMap.has(key)) {
+      uniqueMap.set(key, p);
+    }
+  }
+
+  const list = Array.from(uniqueMap.values())
+    .sort((a, b) => {
+      const aStarts = a.name.toLowerCase().startsWith(q);
+      const bStarts = b.name.toLowerCase().startsWith(q);
+      if (aStarts !== bStarts) return aStarts ? -1 : 1;
+      return a.name.localeCompare(b.name, 'pl');
+    })
+    .slice(0, 8);
+
+  if (list.length === 0) {
+    box.classList.add('hidden');
+    return;
+  }
+
+  box.innerHTML = list.map(p => {
+    const pJson = escapeHtml(JSON.stringify({
+      name: p.name || '',
+      category: p.category || '',
+      location: p.location || '',
+      unit: p.unit || 'szt',
+      minStock: p.minStock ?? 1,
+      barcode: p.barcode || ''
+    }));
+    const meta = [p.category, p.location].filter(Boolean).join(' • ');
+    return `
+      <button type="button" onmousedown='pickNameSuggestion(${pJson})'
+        class="w-full text-left px-3 py-2 hover:bg-emerald-50 flex justify-between items-center gap-2 text-sm">
+        <span class="truncate font-medium text-slate-800">${escapeHtml(p.name)}</span>
+        ${meta ? `<span class="text-[10px] text-slate-400 truncate max-w-[45%]">${escapeHtml(meta)}</span>` : ''}
+      </button>
+    `;
+  }).join('');
+
+  box.classList.remove('hidden');
+}
+
+export function pickNameSuggestion(p) {
+  document.getElementById('name').value = p.name || '';
+  if (p.category) document.getElementById('category').value = p.category;
+  if (p.location) document.getElementById('location').value = p.location;
+  if (p.unit) document.getElementById('unit').value = p.unit;
+  if (p.minStock !== undefined && p.minStock !== '') {
+    document.getElementById('minStock').value = p.minStock;
+  }
+  const barcodeEl = document.getElementById('barcode');
+  if (barcodeEl && !barcodeEl.value.trim() && p.barcode) {
+    barcodeEl.value = p.barcode;
+  }
+  hideNameSuggestions();
+}
+
+export function hideNameSuggestions() {
+  const box = document.getElementById('nameSuggestions');
+  if (box) box.classList.add('hidden');
+}
+
 export function toggleLocationFilter(locName) {
   if (state.selectedLocations.has(locName)) state.selectedLocations.delete(locName);
   else state.selectedLocations.add(locName);
@@ -198,12 +276,14 @@ export function openModal() {
   document.getElementById('offStatus').textContent = '';
   document.getElementById('expiryOcrStatus').classList.add('hidden');
   document.getElementById('modalTitle').textContent = 'Dodaj produkt';
+  hideNameSuggestions();
   renderDictSelects();
   document.getElementById('productModal').classList.remove('hidden');
 }
 
 export function closeModal() {
   stopScanner();
+  hideNameSuggestions();
   document.getElementById('productModal').classList.add('hidden');
 }
 
