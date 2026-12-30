@@ -21,6 +21,7 @@ import {
 import {
   onSearchInput, pickSuggestion, hideSuggestions, clearSearch,
   onNameInput, pickNameSuggestion, hideNameSuggestions,
+  onVariantInput, pickVariantSuggestion, hideVariantSuggestions,
   toggleLocationFilter, clearLocationFilters, renderLocationFilters,
   switchTab, toggleGroup, copyShoppingList, shareShoppingList,
   adjustModalQty, changeQty, deleteProduct,
@@ -43,6 +44,7 @@ Object.assign(window, {
   exportBackupJson, importBackupJson,
   onSearchInput, pickSuggestion, hideSuggestions, clearSearch,
   onNameInput, pickNameSuggestion, hideNameSuggestions,
+  onVariantInput, pickVariantSuggestion, hideVariantSuggestions,
   toggleLocationFilter, clearLocationFilters,
   switchTab, toggleGroup, copyShoppingList, shareShoppingList,
   adjustModalQty, changeQty, deleteProduct,
