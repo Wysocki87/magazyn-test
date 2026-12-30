@@ -20,7 +20,7 @@ function ensureCropModal() {
       </div>
 
       <p class="text-[11px] text-slate-500">
-        Przeciągnij palcem lub myszką po zdjęciu, aby zaznaczyć ramką samą datę ważności.
+        Narysuj ramkę, <b>przesuwaj ją</b> łapiąc za środek lub <b>zmieniaj szerokość/wysokość</b> łapiąc za narożniki i krawędzie.
       </p>
 
       <div class="relative flex-1 min-h-[220px] max-h-[60vh] overflow-hidden bg-slate-900 rounded-lg flex items-center justify-center select-none touch-none">
@@ -57,10 +57,11 @@ function openDateCropper(file) {
     const img = new Image();
     const objectUrl = URL.createObjectURL(file);
 
+    // sel = { x, y, w, h } zawsze znormalizowane (w >= 0, h >= 0)
     let sel = null;
-    let isDrawing = false;
-    let startX = 0;
-    let startY = 0;
+    let action = null; // 'new' | 'move' | 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w'
+    let dragStart = { x: 0, y: 0 };
+    let selStart = null;
 
     const cleanup = () => {
       modal.classList.add('hidden');
@@ -75,15 +76,40 @@ function openDateCropper(file) {
       URL.revokeObjectURL(objectUrl);
     };
 
+    const getHandleSize = () => Math.max(14, Math.round(canvas.width / 32));
+    const getMinSize = () => Math.max(20, Math.round(canvas.width / 25));
+
+    const hitTest = (px, py) => {
+      if (!sel || sel.w < 5 || sel.h < 5) return 'new';
+      const r = getHandleSize();
+      const x1 = sel.x;
+      const y1 = sel.y;
+      const x2 = sel.x + sel.w;
+      const y2 = sel.y + sel.h;
+      const mx = (x1 + x2) / 2;
+      const my = (y1 + y2) / 2;
+
+      const near = (ax, ay) => Math.abs(px - ax) <= r && Math.abs(py - ay) <= r;
+
+      if (near(x1, y1)) return 'nw';
+      if (near(x2, y1)) return 'ne';
+      if (near(x2, y2)) return 'se';
+      if (near(x1, y2)) return 'sw';
+      if (near(mx, y1)) return 'n';
+      if (near(x2, my)) return 'e';
+      if (near(mx, y2)) return 's';
+      if (near(x1, my)) return 'w';
+
+      if (px > x1 && px < x2 && py > y1 && py < y2) return 'move';
+      return 'new';
+    };
+
     const drawScene = () => {
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
 
-      if (sel && Math.abs(sel.w) > 5 && Math.abs(sel.h) > 5) {
-        const x = sel.w < 0 ? sel.x + sel.w : sel.x;
-        const y = sel.h < 0 ? sel.y + sel.h : sel.y;
-        const w = Math.abs(sel.w);
-        const h = Math.abs(sel.h);
+      if (sel && sel.w > 2 && sel.h > 2) {
+        const { x, y, w, h } = sel;
 
         // Przyciemnienie obszaru poza zaznaczeniem
         ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
@@ -92,10 +118,27 @@ function openDateCropper(file) {
         ctx.fillRect(0, y, x, h);
         ctx.fillRect(x + w, y, canvas.width - (x + w), h);
 
-        // Wyraźna ramka
+        // Ramka
         ctx.strokeStyle = '#10b981';
         ctx.lineWidth = Math.max(2, Math.round(canvas.width / 220));
         ctx.strokeRect(x, y, w, h);
+
+        // Uchwyty (4 narożniki + 4 środki krawędzi)
+        const hs = Math.max(6, Math.round(canvas.width / 95));
+        const handles = [
+          [x, y], [x + w / 2, y], [x + w, y],
+          [x + w, y + h / 2], [x + w, y + h],
+          [x + w / 2, y + h], [x, y + h], [x, y + h / 2]
+        ];
+        ctx.fillStyle = '#ffffff';
+        ctx.strokeStyle = '#059669';
+        ctx.lineWidth = 2;
+        for (const [hx, hy] of handles) {
+          ctx.beginPath();
+          ctx.rect(hx - hs, hy - hs, hs * 2, hs * 2);
+          ctx.fill();
+          ctx.stroke();
+        }
       }
     };
 
@@ -121,24 +164,59 @@ function openDateCropper(file) {
         e.preventDefault();
         canvas.setPointerCapture(e.pointerId);
         const pos = getCanvasPos(e);
-        startX = pos.x;
-        startY = pos.y;
-        sel = { x: startX, y: startY, w: 0, h: 0 };
-        isDrawing = true;
+        dragStart = pos;
+        action = hitTest(pos.x, pos.y);
+        if (action === 'new') {
+          sel = { x: pos.x, y: pos.y, w: 0, h: 0 };
+          selStart = { ...sel };
+        } else {
+          selStart = { ...sel };
+        }
         drawScene();
       };
 
       canvas.onpointermove = (e) => {
-        if (!isDrawing) return;
+        if (!action) return;
         e.preventDefault();
         const pos = getCanvasPos(e);
-        sel = { x: startX, y: startY, w: pos.x - startX, h: pos.y - startY };
+        const dx = pos.x - dragStart.x;
+        const dy = pos.y - dragStart.y;
+        const minS = getMinSize();
+
+        if (action === 'new') {
+          const x = Math.min(dragStart.x, pos.x);
+          const y = Math.min(dragStart.y, pos.y);
+          sel = {
+            x,
+            y,
+            w: Math.abs(pos.x - dragStart.x),
+            h: Math.abs(pos.y - dragStart.y)
+          };
+        } else if (action === 'move') {
+          let nx = selStart.x + dx;
+          let ny = selStart.y + dy;
+          nx = Math.max(0, Math.min(canvas.width - selStart.w, nx));
+          ny = Math.max(0, Math.min(canvas.height - selStart.h, ny));
+          sel = { x: nx, y: ny, w: selStart.w, h: selStart.h };
+        } else {
+          let x1 = selStart.x;
+          let y1 = selStart.y;
+          let x2 = selStart.x + selStart.w;
+          let y2 = selStart.y + selStart.h;
+
+          if (action.includes('w')) x1 = Math.max(0, Math.min(x2 - minS, selStart.x + dx));
+          if (action.includes('e')) x2 = Math.min(canvas.width, Math.max(x1 + minS, selStart.x + selStart.w + dx));
+          if (action.includes('n')) y1 = Math.max(0, Math.min(y2 - minS, selStart.y + dy));
+          if (action.includes('s')) y2 = Math.min(canvas.height, Math.max(y1 + minS, selStart.y + selStart.h + dy));
+
+          sel = { x: x1, y: y1, w: x2 - x1, h: y2 - y1 };
+        }
         drawScene();
       };
 
       const finishDraw = (e) => {
-        if (!isDrawing) return;
-        isDrawing = false;
+        if (!action) return;
+        action = null;
         try { canvas.releasePointerCapture(e.pointerId); } catch {}
         drawScene();
       };
@@ -147,21 +225,15 @@ function openDateCropper(file) {
       canvas.onpointercancel = finishDraw;
 
       scanBtn.onclick = () => {
-        if (!sel || Math.abs(sel.w) < 10 || Math.abs(sel.h) < 10) {
+        if (!sel || sel.w < 10 || sel.h < 10) {
           cleanup();
           resolve(file);
           return;
         }
-        const x = sel.w < 0 ? sel.x + sel.w : sel.x;
-        const y = sel.h < 0 ? sel.y + sel.h : sel.y;
-        const w = Math.abs(sel.w);
-        const h = Math.abs(sel.h);
-
-        // Przelicz współrzędne na oryginalną rozdzielczość zdjęcia
-        const srcX = (x / canvas.width) * img.width;
-        const srcY = (y / canvas.height) * img.height;
-        const srcW = (w / canvas.width) * img.width;
-        const srcH = (h / canvas.height) * img.height;
+        const srcX = (sel.x / canvas.width) * img.width;
+        const srcY = (sel.y / canvas.height) * img.height;
+        const srcW = (sel.w / canvas.width) * img.width;
+        const srcH = (sel.h / canvas.height) * img.height;
 
         const outCanvas = document.createElement('canvas');
         outCanvas.width = Math.max(1, Math.round(srcW));
@@ -200,7 +272,6 @@ function preprocessImageForDateOcr(sourceBlob) {
     const img = new Image();
     const url = URL.createObjectURL(sourceBlob);
     img.onload = () => {
-      // Małe wycinki powiększamy dla lepszego odczytu cyfr przez Tesseract
       const targetMax = 1400;
       const maxSide = Math.max(img.width, img.height);
       const scale = maxSide < 500 ? Math.min(3, targetMax / maxSide) : Math.min(1, targetMax / maxSide);
@@ -281,7 +352,7 @@ export async function scanExpiryDateForModal(event) {
 
   try {
     const croppedBlob = await openDateCropper(file);
-    if (!croppedBlob) return; // Użytkownik anulował
+    if (!croppedBlob) return;
 
     status.textContent = 'Odczytuję datę...';
     status.className = 'text-[10px] text-slate-500 mt-0.5';
@@ -311,7 +382,7 @@ export async function scanReceiptItemExpiryFile(event, idx, renderReceiptItemsCb
 
   try {
     const croppedBlob = await openDateCropper(file);
-    if (!croppedBlob) return; // Użytkownik anulował
+    if (!croppedBlob) return;
 
     item.scanNote = 'Odczytuję datę ważności...';
     renderReceiptItemsCb();
