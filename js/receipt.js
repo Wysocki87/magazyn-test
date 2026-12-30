@@ -45,6 +45,7 @@ function addOrMergeReceiptItem(map, result, rawName, qty, unit) {
     const itemObj = {
       checked: true,
       name: cleanName.charAt(0).toUpperCase() + cleanName.slice(1),
+      variant: '',
       quantity: Number(qty.toFixed(3)),
       unit,
       category: mapCategoryFromOff('', cleanName, state.categories),
@@ -151,6 +152,67 @@ export async function processReceiptImage(event) {
   }
 }
 
+export function onReceiptVariantInput(idx) {
+  const item = state.parsedReceiptItems[idx];
+  const input = document.getElementById(`receiptVariantInput_${idx}`);
+  const box = document.getElementById(`receiptVariantSuggestions_${idx}`);
+  if (!item || !input || !box) return;
+
+  item.variant = input.value;
+  const productName = (item.name || '').trim().toLowerCase();
+  const q = input.value.trim().toLowerCase();
+
+  const sameProductVariants = new Map();
+  const otherVariants = new Map();
+
+  for (const p of state.products) {
+    const v = (p.variant || '').trim();
+    if (!v) continue;
+    const vKey = v.toLowerCase();
+    if (q && !vKey.includes(q)) continue;
+
+    const pName = (p.name || '').trim().toLowerCase();
+    if (productName && pName === productName) {
+      if (!sameProductVariants.has(vKey)) sameProductVariants.set(vKey, v);
+    } else if (!productName) {
+      if (!otherVariants.has(vKey)) otherVariants.set(vKey, v);
+    }
+  }
+
+  const list = Array.from(sameProductVariants.size > 0 || productName ? sameProductVariants.values() : otherVariants.values())
+    .sort((a, b) => a.localeCompare(b, 'pl'));
+
+  if (list.length === 0) {
+    box.classList.add('hidden');
+    return;
+  }
+
+  box.innerHTML = list.map(v => {
+    const safe = v.replace(/'/g, "\\'");
+    return `
+      <button type="button" onmousedown="pickReceiptVariantSuggestion(${idx}, '${safe}')"
+        class="w-full text-left px-2.5 py-1.5 hover:bg-emerald-50 text-xs text-slate-800 truncate">
+        ${escapeHtml(v)}
+      </button>
+    `;
+  }).join('');
+
+  box.classList.remove('hidden');
+}
+
+export function pickReceiptVariantSuggestion(idx, val) {
+  const item = state.parsedReceiptItems[idx];
+  const input = document.getElementById(`receiptVariantInput_${idx}`);
+  if (item) item.variant = val;
+  if (input) input.value = val;
+  hideReceiptVariantSuggestions(idx);
+}
+
+export function hideReceiptVariantSuggestions(idx) {
+  const box = document.getElementById(`receiptVariantSuggestions_${idx}`);
+  if (box) box.classList.add('hidden');
+}
+
 export function adjustReceiptQty(idx, delta) {
   const item = state.parsedReceiptItems[idx];
   if (!item) return;
@@ -248,6 +310,18 @@ export function renderReceiptItems() {
         </button>
       </div>
 
+      <div class="relative">
+        <input id="receiptVariantInput_${idx}" type="text" autocomplete="off"
+          value="${escapeHtml(item.variant || '')}"
+          placeholder="Wariant / typ (np. 3,2% bez laktozy)"
+          oninput="onReceiptVariantInput(${idx})"
+          onfocus="onReceiptVariantInput(${idx})"
+          onblur="setTimeout(() => hideReceiptVariantSuggestions(${idx}), 180)"
+          class="w-full p-1.5 border rounded-lg bg-white text-slate-700" />
+        <div id="receiptVariantSuggestions_${idx}"
+          class="hidden absolute left-0 right-0 top-full mt-1 bg-white border border-slate-200 rounded-lg shadow-lg z-40 max-h-40 overflow-y-auto divide-y divide-slate-100"></div>
+      </div>
+
       <div class="flex flex-wrap items-center gap-1.5">
         <div class="flex items-center">
           <button type="button" onclick="adjustReceiptQty(${idx}, -1)" class="px-2 py-1 bg-slate-200 hover:bg-slate-300 rounded-l-lg font-bold border border-r-0 border-slate-300">-</button>
@@ -302,6 +376,7 @@ export function addEmptyReceiptItem() {
   state.parsedReceiptItems.push({
     checked: true,
     name: 'Nowy produkt',
+    variant: '',
     quantity: 1,
     unit: 'szt',
     category: '',
@@ -322,7 +397,7 @@ export async function saveReceiptItemsToFirebase() {
   await Promise.all(toSave.map(item => push(ref(db, 'products'), {
     barcode: (item.barcode || '').trim(),
     name: item.name.trim(),
-    variant: '',
+    variant: (item.variant || '').trim(),
     category: item.category || mapCategoryFromOff('', item.name, state.categories),
     location: item.location || defaultLoc,
     quantity: Number(item.quantity) || 1,
