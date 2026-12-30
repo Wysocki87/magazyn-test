@@ -4,7 +4,8 @@ import { escapeHtml, rotateImageFile, mapCategoryFromOff } from './utils.js';
 import { renderDictSelects } from './settings.js';
 import { scanReceiptItemExpiryFile } from './ocr-date.js';
 
-let receiptQrCode = null;
+let receiptVideoStream = null;
+let activeReceiptBarcodeIdx = null;
 
 export function openReceiptModal() {
   renderDictSelects();
@@ -220,40 +221,110 @@ export function adjustReceiptQty(idx, delta) {
   renderReceiptItems();
 }
 
-export function startReceiptBarcodeScanner(idx) {
+export async function startReceiptBarcodeScanner(idx) {
   const item = state.parsedReceiptItems[idx];
   if (!item) return;
-  stopReceiptScanner();
-  const wrap = document.getElementById('receiptScannerContainer');
-  document.getElementById('receiptScannerTitle').textContent = `Skanujesz kod dla: ${item.name}`;
-  wrap.classList.remove('hidden');
 
-  receiptQrCode = new Html5Qrcode("receiptReader");
-  receiptQrCode.start(
-    { facingMode: "environment" },
-    { fps: 10, qrbox: { width: 250, height: 150 } },
-    (decodedText) => {
-      stopReceiptScanner();
-      item.barcode = decodedText;
-      item.scanNote = `Zeskanowano: ${decodedText}`;
+  stopReceiptScanner();
+  activeReceiptBarcodeIdx = idx;
+
+  const wrap = document.getElementById('receiptScannerContainer');
+  const reader = document.getElementById('receiptReader');
+  document.getElementById('receiptScannerTitle').textContent = `Skanujesz kod (migawka) dla: ${item.name}`;
+
+  try {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      item.scanNote = 'Brak obsługi kamery w przeglądarce (wymagane HTTPS).';
       renderReceiptItems();
-    },
-    () => {}
-  ).catch(() => {
+      return;
+    }
+
+    receiptVideoStream = await navigator.mediaDevices.getUserMedia({
+      video: {
+        facingMode: { ideal: 'environment' },
+        width: { ideal: 1280 },
+        height: { ideal: 720 }
+      },
+      audio: false
+    });
+
+    reader.innerHTML = '';
+    const video = document.createElement('video');
+    video.id = 'receiptBarcodeVideoPreview';
+    video.srcObject = receiptVideoStream;
+    video.setAttribute('playsinline', 'true');
+    video.muted = true;
+    video.className = 'w-full h-52 sm:h-60 object-cover bg-black rounded-lg';
+    reader.appendChild(video);
+
+    wrap.classList.remove('hidden');
+    await video.play();
+  } catch (err) {
     stopReceiptScanner();
-    item.scanNote = "Brak dostępu do kamery (wymagane HTTPS).";
+    item.scanNote = 'Brak dostępu do kamery: ' + err.message;
     renderReceiptItems();
-  });
+  }
+}
+
+export function captureReceiptBarcodeSnapshot() {
+  const video = document.getElementById('receiptBarcodeVideoPreview');
+  const idx = activeReceiptBarcodeIdx;
+  const item = idx !== null ? state.parsedReceiptItems[idx] : null;
+  if (!video || !video.videoWidth || !item) return;
+
+  item.scanNote = 'Analizuję zrobioną klatkę...';
+  renderReceiptItems();
+
+  const canvas = document.createElement('canvas');
+  canvas.width = video.videoWidth;
+  canvas.height = video.videoHeight;
+  canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
+
+  canvas.toBlob(async (blob) => {
+    if (!blob) {
+      item.scanNote = 'Nie udało się pobrać klatki z kamery.';
+      renderReceiptItems();
+      return;
+    }
+
+    const file = new File([blob], 'receipt-snapshot.jpg', { type: 'image/jpeg' });
+    const angles = [0, 90, 180, 270];
+    let foundCode = null;
+
+    for (const angle of angles) {
+      try {
+        const testFile = angle === 0 ? file : await rotateImageFile(file, angle);
+        const fileScanner = new Html5Qrcode('fileReaderTemp');
+        const decodedText = await fileScanner.scanFile(testFile, false);
+        fileScanner.clear();
+        if (decodedText) {
+          foundCode = decodedText;
+          break;
+        }
+      } catch {}
+    }
+
+    if (foundCode) {
+      item.barcode = foundCode;
+      item.scanNote = `Odczytano kod: ${foundCode}`;
+      stopReceiptScanner();
+    } else {
+      item.scanNote = 'Nie rozpoznano kodu. Ustaw bliżej/ostrzej i naciśnij migawkę ponownie.';
+    }
+    renderReceiptItems();
+  }, 'image/jpeg', 0.92);
 }
 
 export function stopReceiptScanner() {
-  if (receiptQrCode && receiptQrCode.isScanning) {
-    receiptQrCode.stop().then(() => {
-      document.getElementById('receiptScannerContainer').classList.add('hidden');
-    }).catch(() => {});
-  } else {
-    document.getElementById('receiptScannerContainer').classList.add('hidden');
+  if (receiptVideoStream) {
+    receiptVideoStream.getTracks().forEach(t => t.stop());
+    receiptVideoStream = null;
   }
+  activeReceiptBarcodeIdx = null;
+  const reader = document.getElementById('receiptReader');
+  if (reader) reader.innerHTML = '';
+  const wrap = document.getElementById('receiptScannerContainer');
+  if (wrap) wrap.classList.add('hidden');
 }
 
 export async function scanReceiptItemBarcodeFile(event, idx) {
@@ -262,7 +333,7 @@ export async function scanReceiptItemBarcodeFile(event, idx) {
   if (!file || !item) return;
 
   stopReceiptScanner();
-  item.scanNote = "Odczytuję kod ze zdjęcia...";
+  item.scanNote = 'Odczytuję kod ze zdjęcia...';
   renderReceiptItems();
 
   const angles = [0, 180, 90, 270];
@@ -270,7 +341,7 @@ export async function scanReceiptItemBarcodeFile(event, idx) {
   for (const angle of angles) {
     try {
       const testFile = angle === 0 ? file : await rotateImageFile(file, angle);
-      const fileScanner = new Html5Qrcode("fileReaderTemp");
+      const fileScanner = new Html5Qrcode('fileReaderTemp');
       const decodedText = await fileScanner.scanFile(testFile, false);
       fileScanner.clear();
       if (decodedText) { foundCode = decodedText; break; }
@@ -281,7 +352,7 @@ export async function scanReceiptItemBarcodeFile(event, idx) {
     item.barcode = foundCode;
     item.scanNote = `Odczytano kod: ${foundCode}`;
   } else {
-    item.scanNote = "Nie znaleziono kodu na zdjęciu.";
+    item.scanNote = 'Nie znaleziono kodu na zdjęciu.';
   }
   renderReceiptItems();
   event.target.value = '';
@@ -358,7 +429,7 @@ export function renderReceiptItems() {
           <input type="text" value="${escapeHtml(item.barcode || '')}" placeholder="Kod kreskowy EAN (opcjonalnie)"
             onchange="state.parsedReceiptItems[${idx}].barcode = this.value.trim()"
             class="flex-1 min-w-0 p-1.5 border rounded-lg bg-white font-mono text-[11px]" />
-          <button type="button" onclick="startReceiptBarcodeScanner(${idx})" class="bg-slate-800 hover:bg-slate-900 text-white px-2.5 py-1.5 rounded-lg shrink-0" title="Skanuj kod aparatem">
+          <button type="button" onclick="startReceiptBarcodeScanner(${idx})" class="bg-slate-800 hover:bg-slate-900 text-white px-2.5 py-1.5 rounded-lg shrink-0" title="Skanuj kod kamerą (migawka)">
             <i class="fa-solid fa-barcode"></i>
           </button>
           <label class="bg-indigo-600 hover:bg-indigo-700 text-white px-2.5 py-1.5 rounded-lg cursor-pointer shrink-0 flex items-center justify-center" title="Wczytaj kod ze zdjęcia">
