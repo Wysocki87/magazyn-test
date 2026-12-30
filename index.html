@@ -134,7 +134,7 @@
       </div>
 
       <p class="text-xs text-slate-500">
-        Wybierz wyraźne zdjęcie paragonu. Dane sklepu i stopka podatkowa są automatycznie pomijane.
+        Wybierz wyraźne zdjęcie paragonu. Dane sklepu, rabaty i stopka podatkowa są automatycznie pomijane.
       </p>
 
       <label class="w-full py-3 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-semibold text-sm flex items-center justify-center gap-2 cursor-pointer shadow">
@@ -175,11 +175,18 @@
           <i class="fa-solid fa-plus mr-1"></i>Dodaj pozycję ręcznie
         </button>
 
-        <div class="flex gap-2 pt-2">
-          <button type="button" onclick="saveReceiptItemsToFirebase()" class="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white py-2.5 rounded-lg font-bold text-sm">
+        <div class="space-y-2 pt-2">
+          <button type="button" onclick="saveReceiptItemsToFirebase()" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white py-2.5 rounded-lg font-bold text-sm">
             Zapisz zaznaczone w magazynie
           </button>
-          <button type="button" onclick="closeReceiptModal()" class="px-4 py-2.5 bg-slate-200 rounded-lg font-semibold text-sm">Anuluj</button>
+          <div class="flex flex-col sm:flex-row gap-2">
+            <button type="button" onclick="closeReceiptModal()" class="flex-1 px-3 py-2 bg-slate-200 hover:bg-slate-300 text-slate-800 rounded-lg font-semibold text-xs sm:text-sm">
+              Wróć, ale nie czyść danych
+            </button>
+            <button type="button" onclick="cancelAndClearReceipt()" class="flex-1 px-3 py-2 bg-red-100 hover:bg-red-200 text-red-700 rounded-lg font-semibold text-xs sm:text-sm">
+              Anuluj i wyczyść paragon
+            </button>
+          </div>
         </div>
       </div>
     </div>
@@ -516,14 +523,12 @@
       if (!text) return '';
       const normalized = text.replace(/O/g, '0').replace(/l/g, '1').replace(/\s+/g, ' ');
 
-      // YYYY-MM-DD / YYYY.MM.DD / YYYY/MM/DD
       let m = normalized.match(/\b(20\d{2})[.\-\/](\d{1,2})[.\-\/](\d{1,2})\b/);
       if (m) {
         const y = m[1], mo = m[2].padStart(2, '0'), d = m[3].padStart(2, '0');
         if (Number(mo) >= 1 && Number(mo) <= 12 && Number(d) >= 1 && Number(d) <= 31) return `${y}-${mo}-${d}`;
       }
 
-      // DD.MM.YYYY / DD-MM-YYYY / DD/MM/YYYY lub DD.MM.YY
       m = normalized.match(/\b(\d{1,2})[.\-\/](\d{1,2})[.\-\/](20\d{2}|\d{2})\b/);
       if (m) {
         const d = m[1].padStart(2, '0'), mo = m[2].padStart(2, '0');
@@ -531,7 +536,6 @@
         if (Number(mo) >= 1 && Number(mo) <= 12 && Number(d) >= 1 && Number(d) <= 31) return `${y}-${mo}-${d}`;
       }
 
-      // MM.YYYY / MM/YYYY (ostatni dzień miesiąca)
       m = normalized.match(/\b(\d{1,2})[.\-\/](20\d{2})\b/);
       if (m) {
         const mo = Number(m[1]), y = Number(m[2]);
@@ -834,6 +838,16 @@
       document.getElementById('receiptModal').classList.add('hidden');
     };
 
+    window.cancelAndClearReceipt = () => {
+      stopReceiptScanner();
+      parsedReceiptItems = [];
+      document.getElementById('receiptItemsList').innerHTML = '';
+      document.getElementById('receiptResultsWrap').classList.add('hidden');
+      document.getElementById('receiptProgressWrap').classList.add('hidden');
+      document.getElementById('receiptFileInput').value = '';
+      document.getElementById('receiptModal').classList.add('hidden');
+    };
+
     window.applyDefaultLocationToAllReceiptItems = () => {
       const defLoc = document.getElementById('receiptDefaultLocation').value;
       parsedReceiptItems.forEach(item => { item.location = defLoc; });
@@ -841,109 +855,102 @@
     };
 
     function parseReceiptText(rawText) {
-  const allLines = rawText
-    .split('\n')
-    .map(l => l.trim())
-    .filter(l => l.length >= 2);
+      const allLines = rawText
+        .split('\n')
+        .map(l => l.trim())
+        .filter(l => l.length >= 2);
 
-  // Słowa oznaczające koniec listy produktów (podatki, suma, płatność, kupony pod spodem)
-  const footerStopRegex = /^(ptu\s*[a-e]\b|kwota\s*[a-e]\b|sprzeda[żz]\s*opodatk|suma\b|razem\b|opakowania\s*zwrotne|kaucja\b|p[łl]atno[śs][ćc]\b|karta\s*p[łl]atn|got[óo]wka\b|reszta\b|z\s*lidl\s*plus\s*zaoszcz|wykorzystane\s*kupony|oferty\s*lidl\s*plus|miejsce\s*zakupu|aby\s*zwr[óo]ci[ćc]|dzi[ęe]kujemy)/i;
+      // Słowa oznaczające koniec listy produktów (podatki, suma, płatność, kupony pod spodem)
+      const footerStopRegex = /^(ptu\s*[a-e]\b|kwota\s*[a-e]\b|sprzeda[żz]\s*opodatk|suma\b|razem\b|opakowania\s*zwrotne|kaucja\b|p[łl]atno[śs][ćc]\b|karta\s*p[łl]atn|got[óo]wka\b|reszta\b|z\s*lidl\s*plus\s*zaoszcz|wykorzystane\s*kupony|oferty\s*lidl\s*plus|miejsce\s*zakupu|aby\s*zwr[óo]ci[ćc]|dzi[ęe]kujemy)/i;
 
-  // Linie, które mogą występować w nagłówku sklepu lub jako opisy rabatów między produktami
-  const ignoreLineRegex = /(adres\s*siedziby|siedziby:|sp\.\s*z\s*o\.?o|z\s*o\.?o\.?\s*sp\.?\s*k|sp\.?\s*k\.?|nr\s*rej:|bdo\b|\bnip\b|\bul\.|\bal\.|\b\d{2}-\d{3}\b|^\d{4}-\d{2}-\d{2}|^\d{2}:\d{2}|lidl\s*plus\s*kupon|lidl\s*plus\s*oferta|taniej\s*za\b|\d+\s*%\s*taniej|rabat|upust|oszcz[ęe]dz)/i;
+      // Linie nagłówka sklepu oraz opisy rabatów między produktami
+      const ignoreLineRegex = /(adres\s*siedziby|siedziby:|sp\.\s*z\s*o\.?o|z\s*o\.?o\.?\s*sp\.?\s*k|sp\.?\s*k\.?|nr\s*rej:|bdo\b|\bnip\b|\bul\.|\bal\.|\b\d{2}-\d{3}\b|^\d{4}-\d{2}-\d{2}|^\d{2}:\d{2}|lidl\s*plus\s*kupon|lidl\s*plus\s*oferta|taniej\s*za\b|\d+\s*%\s*taniej|rabat|upust|oszcz[ęe]dz)/i;
 
-  // Wzorzec linii z ilością i ceną (np. "1,022kg x 39.9 40.78 C" albo "3 * 4.99 14.97 C" albo "2 * 2.58 5.16 C")
-  const priceQtyLineRegex = /^(\d+(?:[.,]\d+)?)\s*(kg|g|l|szt\.?|op\.?)?\s*[x*×]\s*(\d+(?:[.,]\d+)?)\s+(\d+(?:[.,]\d{2}))\s*([A-Ea-e])?$/;
+      // Wzorzec linii z ilością i ceną (np. "1,022kg x 39.9 40.78 C" albo "3 * 4.99 14.97 C")
+      const priceQtyLineRegex = /^(\d+(?:[.,]\d+)?)\s*(kg|g|l|szt\.?|op\.?)?\s*[x*×]\s*(\d+(?:[.,]\d+)?)\s+(\d+(?:[.,]\d{2}))\s*([A-Ea-e])?$/;
 
-  // Zapasowy wzorzec na wypadek, gdy OCR połączył nazwę i cenę w jednej linii
-  const singleLinePriceRegex = /^(.+?)\s+(\d+(?:[.,]\d+)?)\s*(kg|g|l|szt\.?|op\.?)?\s*[x*×]\s*\d+(?:[.,]\d+)?\s+\d+[.,]\d{2}\s*[A-Ea-e]?$/;
+      // Zapasowy wzorzec na wypadek połączenia nazwy i ceny w jednej linii
+      const singleLinePriceRegex = /^(.+?)\s+(\d+(?:[.,]\d+)?)\s*(kg|g|l|szt\.?|op\.?)?\s*[x*×]\s*\d+(?:[.,]\d+)?\s+\d+[.,]\d{2}\s*[A-Ea-e]?$/;
 
-  const result = [];
-  const map = new Map();
-  let lastValidName = '';
+      const result = [];
+      const map = new Map();
+      let lastValidName = '';
 
-  for (let i = 0; i < allLines.length; i++) {
-    const line = allLines[i];
+      for (let i = 0; i < allLines.length; i++) {
+        const line = allLines[i];
 
-    // Stop po wejściu w sekcję podatków / podsumowania
-    if (result.length > 0 && footerStopRegex.test(line)) {
-      break;
+        if (result.length > 0 && footerStopRegex.test(line)) {
+          break;
+        }
+
+        if (ignoreLineRegex.test(line) || footerStopRegex.test(line)) {
+          lastValidName = '';
+          continue;
+        }
+
+        if (/^[-–—]\s*\d+[.,]\d{2}$/.test(line)) {
+          continue;
+        }
+
+        // 1. Dwuliniowy układ (nazwa w poprzedniej linii, ilość x cena w obecnej)
+        const pqMatch = line.match(priceQtyLineRegex);
+        if (pqMatch && lastValidName) {
+          const qty = parseFloat(pqMatch[1].replace(',', '.')) || 1;
+          const rawUnit = (pqMatch[2] || 'szt').toLowerCase().replace('.', '');
+          const unit = ['kg', 'g', 'l', 'op', 'szt'].includes(rawUnit) ? rawUnit : 'szt';
+
+          addOrMergeReceiptItem(map, result, lastValidName, qty, unit);
+          lastValidName = '';
+          continue;
+        }
+
+        // 2. Jednoliniowy układ awaryjny
+        const slMatch = line.match(singleLinePriceRegex);
+        if (slMatch) {
+          const namePart = slMatch[1].trim();
+          const qty = parseFloat(slMatch[2].replace(',', '.')) || 1;
+          const rawUnit = (slMatch[3] || 'szt').toLowerCase().replace('.', '');
+          const unit = ['kg', 'g', 'l', 'op', 'szt'].includes(rawUnit) ? rawUnit : 'szt';
+
+          if (!ignoreLineRegex.test(namePart) && namePart.length >= 3) {
+            addOrMergeReceiptItem(map, result, namePart, qty, unit);
+            lastValidName = '';
+            continue;
+          }
+        }
+
+        const lettersCount = (line.match(/[a-ząćęłńóśźżA-ZĄĆĘŁŃÓŚŹŻ]/g) || []).length;
+        if (lettersCount >= 3) {
+          lastValidName = line;
+        }
+      }
+
+      return result;
     }
 
-    // Pomijamy linie adresu, NIP, BDO, daty oraz linie typu "Lidl Plus kupon" / "30% taniej"
-    if (ignoreLineRegex.test(line) || footerStopRegex.test(line)) {
-      lastValidName = '';
-      continue;
-    }
+    function addOrMergeReceiptItem(map, result, rawName, qty, unit) {
+      const cleanName = rawName.replace(/\s+/g, ' ').trim();
+      if (cleanName.length < 2) return;
 
-    // Pomijamy linie, które są wyłącznie ujemną kwotą rabatu (np. "-20,44" albo "-9,00")
-    if (/^[-–—]\s*\d+[.,]\d{2}$/.test(line)) {
-      continue;
-    }
-
-    // 1. Sprawdzamy przypadek z Lidla: osobna linia "ilość x cena suma VAT"
-    const pqMatch = line.match(priceQtyLineRegex);
-    if (pqMatch && lastValidName) {
-      const qty = parseFloat(pqMatch[1].replace(',', '.')) || 1;
-      const rawUnit = (pqMatch[2] || 'szt').toLowerCase().replace('.', '');
-      const unit = ['kg', 'g', 'l', 'op', 'szt'].includes(rawUnit) ? rawUnit : 'szt';
-
-      addOrMergeReceiptItem(map, result, lastValidName, qty, unit);
-      lastValidName = '';
-      continue;
-    }
-
-    // 2. Przypadek awaryjny: wszystko w jednej linii ("Mleko 2 * 3.99 7.98 C")
-    const slMatch = line.match(singleLinePriceRegex);
-    if (slMatch) {
-      const namePart = slMatch[1].trim();
-      const qty = parseFloat(slMatch[2].replace(',', '.')) || 1;
-      const rawUnit = (slMatch[3] || 'szt').toLowerCase().replace('.', '');
-      const unit = ['kg', 'g', 'l', 'op', 'szt'].includes(rawUnit) ? rawUnit : 'szt';
-
-      if (!ignoreLineRegex.test(namePart) && namePart.length >= 3) {
-        addOrMergeReceiptItem(map, result, namePart, qty, unit);
-        lastValidName = '';
-        continue;
+      const key = `${cleanName.toLowerCase()}__${unit}`;
+      if (map.has(key)) {
+        map.get(key).quantity = Number((map.get(key).quantity + qty).toFixed(3));
+      } else {
+        const itemObj = {
+          checked: true,
+          name: cleanName.charAt(0).toUpperCase() + cleanName.slice(1),
+          quantity: Number(qty.toFixed(3)),
+          unit,
+          category: mapCategoryFromOff('', cleanName),
+          location: document.getElementById('receiptDefaultLocation').value || '',
+          expiryDate: '',
+          barcode: '',
+          scanNote: ''
+        };
+        map.set(key, itemObj);
+        result.push(itemObj);
       }
     }
-
-    // 3. Jeśli linia wygląda na tekstową nazwę produktu, zapamiętujemy ją jako kandydata dla kolejnej linii z ceną
-    const lettersCount = (line.match(/[a-ząćęłńóśźżA-ZĄĆĘŁŃÓŚŹŻ]/g) || []).length;
-    if (lettersCount >= 3) {
-      lastValidName = line;
-    }
-  }
-
-  return result;
-}
-
-function addOrMergeReceiptItem(map, result, rawName, qty, unit) {
-  const cleanName = rawName
-    .replace(/\s+/g, ' ')
-    .trim();
-
-  if (cleanName.length < 2) return;
-
-  const key = `${cleanName.toLowerCase()}__${unit}`;
-  if (map.has(key)) {
-    map.get(key).quantity = Number((map.get(key).quantity + qty).toFixed(3));
-  } else {
-    const itemObj = {
-      checked: true,
-      name: cleanName.charAt(0).toUpperCase() + cleanName.slice(1),
-      quantity: Number(qty.toFixed(3)),
-      unit,
-      category: mapCategoryFromOff('', cleanName),
-      location: document.getElementById('receiptDefaultLocation').value || '',
-      expiryDate: '',
-      barcode: '',
-      scanNote: ''
-    };
-    map.set(key, itemObj);
-    result.push(itemObj);
-  }
-}
 
     window.processReceiptImage = async (event) => {
       const file = event.target.files?.[0];
@@ -987,7 +994,7 @@ function addOrMergeReceiptItem(map, result, rawName, qty, unit) {
     window.adjustReceiptQty = (idx, delta) => {
       const item = parsedReceiptItems[idx];
       if (!item) return;
-      item.quantity = Math.max(0, Number(((Number(item.quantity) || 0) + delta).toFixed(2)));
+      item.quantity = Math.max(0, Number(((Number(item.quantity) || 0) + delta).toFixed(3)));
       renderReceiptItems();
     };
 
@@ -1082,9 +1089,9 @@ function addOrMergeReceiptItem(map, result, rawName, qty, unit) {
           <div class="flex flex-wrap items-center gap-1.5">
             <div class="flex items-center">
               <button type="button" onclick="adjustReceiptQty(${idx}, -1)" class="px-2 py-1 bg-slate-200 hover:bg-slate-300 rounded-l-lg font-bold border border-r-0 border-slate-300">-</button>
-              <input type="number" step="0.01" value="${item.quantity}"
+              <input type="number" step="0.001" value="${item.quantity}"
                 onchange="parsedReceiptItems[${idx}].quantity = Number(this.value)"
-                class="w-12 p-1 border border-slate-300 bg-white text-center font-bold" />
+                class="w-14 p-1 border border-slate-300 bg-white text-center font-bold" />
               <button type="button" onclick="adjustReceiptQty(${idx}, 1)" class="px-2 py-1 bg-slate-200 hover:bg-slate-300 rounded-r-lg font-bold border border-l-0 border-slate-300">+</button>
             </div>
             <select onchange="parsedReceiptItems[${idx}].unit = this.value" class="p-1 border rounded-lg bg-white">
@@ -1166,7 +1173,7 @@ function addOrMergeReceiptItem(map, result, rawName, qty, unit) {
       })));
 
       parsedReceiptItems = [];
-      closeReceiptModal();
+      cancelAndClearReceipt();
       alert(`Dodano ${toSave.length} produktów do magazynu!`);
     };
 
@@ -1236,7 +1243,6 @@ function addOrMergeReceiptItem(map, result, rawName, qty, unit) {
       const sortBy = document.getElementById('sortSelect').value;
       const today = new Date().toISOString().split('T')[0];
 
-      // Jeśli wybrano lokalizacje w filtrze, najpierw filtrujemy partie produktów
       const filteredProducts = selectedLocations.size > 0
         ? products.filter(p => selectedLocations.has(p.location || ''))
         : products;
@@ -1481,6 +1487,7 @@ function addOrMergeReceiptItem(map, result, rawName, qty, unit) {
       const status = document.getElementById('offStatus');
       if (!code) { status.textContent = "Wpisz lub zeskanuj kod."; return; }
 
+      // 1. Własny katalog produktów w Firebase
       const localMatch = products.find(p => (p.barcode || '').trim() === code);
       if (localMatch) {
         document.getElementById('name').value = localMatch.name || '';
