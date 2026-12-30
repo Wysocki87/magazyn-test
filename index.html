@@ -75,10 +75,21 @@
       </button>
     </div>
 
-    <!-- Wyszukiwarka + Sortowanie -->
+    <!-- Wyszukiwarka z podpowiedziami + Sortowanie -->
     <div class="max-w-2xl mx-auto mt-3 px-3 flex flex-col sm:flex-row gap-2">
-      <input id="searchInput" type="text" oninput="render()" placeholder="Szukaj po nazwie, wariancie, lokalizacji lub kodzie..."
-        class="flex-1 p-2.5 rounded-lg border border-slate-300 shadow-sm text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+      <div class="relative flex-1">
+        <input id="searchInput" type="text" autocomplete="off"
+          oninput="onSearchInput()"
+          onfocus="onSearchInput()"
+          onblur="setTimeout(() => hideSuggestions(), 180)"
+          placeholder="Szukaj po nazwie, wariancie, lokalizacji lub kodzie..."
+          class="w-full p-2.5 pr-8 rounded-lg border border-slate-300 shadow-sm text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+        <button id="clearSearchBtn" type="button" onclick="clearSearch()" class="hidden absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+        <div id="searchSuggestions" class="hidden absolute left-0 right-0 top-full mt-1 bg-white border border-slate-200 rounded-lg shadow-lg z-30 max-h-60 overflow-y-auto divide-y divide-slate-100"></div>
+      </div>
+
       <select id="sortSelect" onchange="render()" class="p-2.5 rounded-lg border border-slate-300 bg-white shadow-sm text-sm font-medium focus:outline-none focus:ring-2 focus:ring-emerald-500">
         <option value="expiryDate">Sortuj grupy: Najbliższa data</option>
         <option value="name">Sortuj grupy: Nazwa (A–Z)</option>
@@ -86,8 +97,13 @@
       </select>
     </div>
 
+    <!-- Filtry po lokalizacjach (wielokrotny wybór) -->
+    <div class="max-w-2xl mx-auto mt-2 px-3">
+      <div id="locationFilters" class="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar"></div>
+    </div>
+
     <!-- Pasek akcji dla Listy zakupów -->
-    <div id="shoppingActions" class="hidden max-w-2xl mx-auto mt-3 px-3">
+    <div id="shoppingActions" class="hidden max-w-2xl mx-auto mt-2 px-3">
       <div class="bg-amber-50 border border-amber-200 rounded-xl p-2.5 flex items-center justify-between gap-2 shadow-sm">
         <span id="copyFeedback" class="text-xs font-medium text-amber-800 pl-1">
           <i class="fa-solid fa-basket-shopping mr-1"></i>Gotowe do wysłania
@@ -118,7 +134,7 @@
       </div>
 
       <p class="text-xs text-slate-500">
-        Wybierz wyraźne zdjęcie paragonu. Odczyt (OCR) odbywa się lokalnie w Twojej przeglądarce.
+        Wybierz wyraźne zdjęcie paragonu. Dane sklepu i stopka podatkowa są automatycznie pomijane.
       </p>
 
       <label class="w-full py-3 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-semibold text-sm flex items-center justify-center gap-2 cursor-pointer shadow">
@@ -256,7 +272,14 @@
         <div class="grid grid-cols-2 gap-2">
           <div>
             <label class="text-xs font-semibold text-slate-600">Data ważności</label>
-            <input id="expiryDate" type="date" class="w-full p-2 border rounded-lg text-sm" />
+            <div class="flex gap-1">
+              <input id="expiryDate" type="date" class="flex-1 min-w-0 p-2 border rounded-lg text-sm" />
+              <label class="bg-slate-800 hover:bg-slate-900 text-white px-2.5 rounded-lg flex items-center justify-center cursor-pointer shrink-0" title="Skanuj datę ważności aparatem">
+                <i class="fa-solid fa-camera text-xs"></i>
+                <input type="file" accept="image/*" capture="environment" onchange="scanExpiryDateForModal(event)" class="hidden" />
+              </label>
+            </div>
+            <p id="expiryOcrStatus" class="text-[10px] text-slate-500 mt-0.5 hidden"></p>
           </div>
           <div>
             <label class="text-xs font-semibold text-slate-600">Data dodania</label>
@@ -372,6 +395,7 @@
     let categories = [];
     let currentTab = 'inventory';
     let expandedGroups = new Set();
+    let selectedLocations = new Set();
     let lastShoppingGroups = [];
     let html5QrCode = null;
     let receiptQrCode = null;
@@ -379,6 +403,197 @@
 
     const DEFAULT_LOCATIONS = ["Lodówka", "Szafa w przedpokoju", "Składzik", "Szafka przy lodówce", "Szafka nad zlewem", "Zamrażarka"];
     const DEFAULT_CATEGORIES = ["Nabiał", "Mięso", "Warzywa", "Owoce", "Pieczywo", "Sypkie", "Konserwy", "Napoje", "Chemia", "Kosmetyki", "Dla zwierząt"];
+
+    function escapeHtml(str) {
+      return String(str || '').replace(/[&<>"']/g, m => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[m]));
+    }
+
+    // === WYSZUKIWARKA: PODPOWIEDZI PO 1. ZNAKU ===
+    window.onSearchInput = () => {
+      const input = document.getElementById('searchInput');
+      const q = input.value.trim().toLowerCase();
+      document.getElementById('clearSearchBtn').classList.toggle('hidden', q.length === 0);
+      render();
+
+      const box = document.getElementById('searchSuggestions');
+      if (q.length === 0) {
+        box.classList.add('hidden');
+        return;
+      }
+
+      const suggestions = new Map();
+      for (const p of products) {
+        const name = (p.name || '').trim();
+        if (name && name.toLowerCase().includes(q)) suggestions.set(`name:${name.toLowerCase()}`, { label: name, type: 'Produkt', value: name });
+        if (p.variant && p.variant.toLowerCase().includes(q)) suggestions.set(`var:${p.variant.toLowerCase()}`, { label: p.variant, type: 'Wariant', value: p.variant });
+        if (p.location && p.location.toLowerCase().includes(q)) suggestions.set(`loc:${p.location.toLowerCase()}`, { label: p.location, type: 'Lokalizacja', value: p.location });
+        if (p.category && p.category.toLowerCase().includes(q)) suggestions.set(`cat:${p.category.toLowerCase()}`, { label: p.category, type: 'Kategoria', value: p.category });
+      }
+      for (const l of locations) {
+        if (l.name.toLowerCase().includes(q)) suggestions.set(`loc:${l.name.toLowerCase()}`, { label: l.name, type: 'Lokalizacja', value: l.name });
+      }
+
+      const list = Array.from(suggestions.values()).slice(0, 8);
+      if (list.length === 0) {
+        box.classList.add('hidden');
+        return;
+      }
+
+      box.innerHTML = list.map(s => `
+        <button type="button" onmousedown="pickSuggestion('${s.value.replace(/'/g, "\\'")}')"
+          class="w-full text-left px-3 py-2 hover:bg-emerald-50 flex justify-between items-center text-sm">
+          <span class="truncate font-medium text-slate-700">${escapeHtml(s.label)}</span>
+          <span class="text-[10px] uppercase tracking-wide text-slate-400 bg-slate-100 px-1.5 py-0.5 rounded ml-2 shrink-0">${s.type}</span>
+        </button>
+      `).join('');
+      box.classList.remove('hidden');
+    };
+
+    window.pickSuggestion = (val) => {
+      document.getElementById('searchInput').value = val;
+      document.getElementById('clearSearchBtn').classList.remove('hidden');
+      hideSuggestions();
+      render();
+    };
+
+    window.hideSuggestions = () => {
+      document.getElementById('searchSuggestions').classList.add('hidden');
+    };
+
+    window.clearSearch = () => {
+      document.getElementById('searchInput').value = '';
+      document.getElementById('clearSearchBtn').classList.add('hidden');
+      hideSuggestions();
+      render();
+    };
+
+    // === FILTRY PO LOKALIZACJACH (WIELOKROTNY WYBÓR) ===
+    window.toggleLocationFilter = (locName) => {
+      if (selectedLocations.has(locName)) selectedLocations.delete(locName);
+      else selectedLocations.add(locName);
+      renderLocationFilters();
+      render();
+    };
+
+    window.clearLocationFilters = () => {
+      selectedLocations.clear();
+      renderLocationFilters();
+      render();
+    };
+
+    function renderLocationFilters() {
+      const container = document.getElementById('locationFilters');
+      const allLocNames = new Set(locations.map(l => l.name));
+      products.forEach(p => { if (p.location) allLocNames.add(p.location); });
+      const sorted = Array.from(allLocNames).sort((a, b) => a.localeCompare(b, 'pl'));
+
+      if (sorted.length === 0) {
+        container.innerHTML = '';
+        return;
+      }
+
+      const allBtn = `
+        <button type="button" onclick="clearLocationFilters()"
+          class="shrink-0 px-2.5 py-1 rounded-full text-xs font-semibold border transition ${selectedLocations.size === 0 ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm' : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'}">
+          Wszystkie
+        </button>`;
+
+      const btns = sorted.map(loc => {
+        const active = selectedLocations.has(loc);
+        const safe = loc.replace(/'/g, "\\'");
+        return `
+          <button type="button" onclick="toggleLocationFilter('${safe}')"
+            class="shrink-0 px-2.5 py-1 rounded-full text-xs font-semibold border transition ${active ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm' : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'}">
+            <i class="fa-solid fa-location-dot mr-1 ${active ? 'text-emerald-100' : 'text-slate-400'}"></i>${escapeHtml(loc)}
+          </button>`;
+      }).join('');
+
+      container.innerHTML = allBtn + btns;
+    }
+
+    // === EKSTRAKCJA I SKANOWANIE DATY WAŻNOŚCI (OCR) ===
+    function extractDateFromText(text) {
+      if (!text) return '';
+      const normalized = text.replace(/O/g, '0').replace(/l/g, '1').replace(/\s+/g, ' ');
+
+      // YYYY-MM-DD / YYYY.MM.DD / YYYY/MM/DD
+      let m = normalized.match(/\b(20\d{2})[.\-\/](\d{1,2})[.\-\/](\d{1,2})\b/);
+      if (m) {
+        const y = m[1], mo = m[2].padStart(2, '0'), d = m[3].padStart(2, '0');
+        if (Number(mo) >= 1 && Number(mo) <= 12 && Number(d) >= 1 && Number(d) <= 31) return `${y}-${mo}-${d}`;
+      }
+
+      // DD.MM.YYYY / DD-MM-YYYY / DD/MM/YYYY lub DD.MM.YY
+      m = normalized.match(/\b(\d{1,2})[.\-\/](\d{1,2})[.\-\/](20\d{2}|\d{2})\b/);
+      if (m) {
+        const d = m[1].padStart(2, '0'), mo = m[2].padStart(2, '0');
+        const y = m[3].length === 2 ? `20${m[3]}` : m[3];
+        if (Number(mo) >= 1 && Number(mo) <= 12 && Number(d) >= 1 && Number(d) <= 31) return `${y}-${mo}-${d}`;
+      }
+
+      // MM.YYYY / MM/YYYY (ostatni dzień miesiąca)
+      m = normalized.match(/\b(\d{1,2})[.\-\/](20\d{2})\b/);
+      if (m) {
+        const mo = Number(m[1]), y = Number(m[2]);
+        if (mo >= 1 && mo <= 12) {
+          const lastDay = new Date(y, mo, 0).getDate();
+          return `${y}-${String(mo).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`;
+        }
+      }
+
+      return '';
+    }
+
+    async function ocrDateFromFile(file) {
+      const result = await Tesseract.recognize(file, 'eng');
+      return extractDateFromText(result.data.text || '');
+    }
+
+    window.scanExpiryDateForModal = async (event) => {
+      const file = event.target.files?.[0];
+      const status = document.getElementById('expiryOcrStatus');
+      if (!file) return;
+      status.textContent = 'Odczytuję datę...';
+      status.className = 'text-[10px] text-slate-500 mt-0.5';
+      status.classList.remove('hidden');
+      try {
+        const dateStr = await ocrDateFromFile(file);
+        if (dateStr) {
+          document.getElementById('expiryDate').value = dateStr;
+          status.textContent = `Odczytano: ${dateStr}`;
+          status.className = 'text-[10px] text-emerald-700 mt-0.5 font-medium';
+        } else {
+          status.textContent = 'Nie wykryto daty. Wybierz ręcznie.';
+          status.className = 'text-[10px] text-amber-700 mt-0.5';
+        }
+      } catch (err) {
+        status.textContent = 'Błąd OCR: ' + err.message;
+        status.className = 'text-[10px] text-red-600 mt-0.5';
+      } finally {
+        event.target.value = '';
+      }
+    };
+
+    window.scanReceiptItemExpiryFile = async (event, idx) => {
+      const file = event.target.files?.[0];
+      const item = parsedReceiptItems[idx];
+      if (!file || !item) return;
+      item.scanNote = 'Odczytuję datę ważności...';
+      renderReceiptItems();
+      try {
+        const dateStr = await ocrDateFromFile(file);
+        if (dateStr) {
+          item.expiryDate = dateStr;
+          item.scanNote = `Odczytano datę: ${dateStr}`;
+        } else {
+          item.scanNote = 'Nie rozpoznano daty na zdjęciu.';
+        }
+      } catch {
+        item.scanNote = 'Błąd odczytu daty.';
+      }
+      renderReceiptItems();
+      event.target.value = '';
+    };
 
     function showBackupStatus(msg, isError = false) {
       const el = document.getElementById('backupStatus');
@@ -459,6 +674,7 @@
       onValue(ref(db, 'products'), (snapshot) => {
         const data = snapshot.val() || {};
         products = Object.entries(data).map(([id, val]) => ({ id, ...val }));
+        renderLocationFilters();
         render();
       }, (error) => {
         document.getElementById('productList').innerHTML =
@@ -472,6 +688,7 @@
           .sort((a, b) => a.name.localeCompare(b.name, 'pl'));
         renderDictSelects();
         renderDictLists();
+        renderLocationFilters();
         if (parsedReceiptItems.length > 0) renderReceiptItems();
       });
 
@@ -579,10 +796,6 @@
         </div>`;
     }
 
-    function escapeHtml(str) {
-      return String(str || '').replace(/[&<>"']/g, m => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[m]));
-    }
-
     window.addDictItem = async (node, inputId) => {
       const input = document.getElementById(inputId);
       const val = input.value.trim();
@@ -608,7 +821,7 @@
     window.openSettingsModal = () => document.getElementById('settingsModal').classList.remove('hidden');
     window.closeSettingsModal = () => document.getElementById('settingsModal').classList.add('hidden');
 
-    // === SKANOWANIE PARAGONU (OCR) + KOD KRESKOWY DLA KAŻDEJ POZYCJI ===
+    // === SKANOWANIE PARAGONU (OCR) ===
     window.openReceiptModal = () => {
       renderDictSelects();
       document.getElementById('receiptProgressWrap').classList.add('hidden');
@@ -628,21 +841,34 @@
     };
 
     function parseReceiptText(rawText) {
-      const lines = rawText.split('\n').map(l => l.trim()).filter(l => l.length >= 2);
-      const ignoreWords = [
-        'paragon', 'fiskalny', 'nip', 'suma', 'ptu', 'vat', 'razem', 'rabat', 'gotówka',
-        'karta', 'reszta', 'sprzedaż', 'opodatkowana', 'kasjer', 'kasa', 'dziękujemy',
-        'zapraszamy', 'ul.', 'tel', 'data', 'godz', 'nr ', 'wydruk', 'bież', 'płatność',
-        'lidl', 'biedronka', 'kaufland', 'auchan', 'carrefour', 'żabka', 'netto', 'dino',
-        'numer transakcji', 'niefiskalny', 'sprzed.', 'podatek'
-      ];
+      const allLines = rawText.split('\n').map(l => l.trim()).filter(l => l.length >= 2);
+
+      // 1. Znajdź początek sekcji z produktami (po "PARAGON FISKALNY")
+      let startIdx = 0;
+      const headerMarkerIdx = allLines.findIndex(l => /paragon\s*fiskaln/i.test(l));
+      if (headerMarkerIdx !== -1) {
+        startIdx = headerMarkerIdx + 1;
+      }
+
+      // 2. Słowa oznaczające koniec listy produktów (początek podliczenia podatków/płatności)
+      const footerStopRegex = /(sprzeda[żz]\s*opodatk|sprzed\.\s*opod|suma\s*ptu|suma\s*vat|suma\s*pln|\bsuma\b|\brazem\b|do\s*zap[łl]aty|nale[żz]no[śs][ćc]|rozliczenie\s*p[łl]atno|got[óo]wka|karta\s*p[łl]atn|\breszta\b|nr\s*sys|bdo:|numer\s*bdo|ptu\s*[a-e]\b)/i;
+
+      // 3. Słowa charakterystyczne dla nagłówka sklepu (jeśli "PARAGON FISKALNY" nie zostało odczytane)
+      const storeHeaderIgnore = /(sp\.\s*z\s*o\.?o|s\.a\.|ul\.|al\.|\bnip\b|tel\.|fax|www\.|@|sklep\s*nr|kasa\s*nr|kasjer|wydruk|niefiskaln|\b\d{2}-\d{3}\b|lidl|biedronka|kaufland|auchan|carrefour|[żz]abka|netto|dino|stokrotka)/i;
 
       const result = [];
       const map = new Map();
 
-      for (const line of lines) {
+      for (let i = startIdx; i < allLines.length; i++) {
+        const line = allLines[i];
         const lower = line.toLowerCase();
-        if (ignoreWords.some(w => lower.includes(w))) continue;
+
+        // Koniec sekcji produktów — stop!
+        if (result.length > 0 && footerStopRegex.test(lower)) break;
+
+        // Ignoruj ewentualne śmieci z nagłówka sklepu
+        if (storeHeaderIgnore.test(lower) || footerStopRegex.test(lower)) continue;
+        if (/(rabat|upust|oszcz[ęe]dz|kaucja|opakowanie)/i.test(lower)) continue;
 
         const standaloneQtyMatch = line.match(/^(\d+(?:[.,]\d+)?)\s*(szt\.?|kg|g|l|op\.?|x|\*)\s*[x*]?\s*(\d+[.,]\d{2})?/i);
         const lettersCount = (line.match(/[a-ząćęłńóśźżA-ZĄĆĘŁŃÓŚŹŻ]/g) || []).length;
@@ -745,7 +971,6 @@
       renderReceiptItems();
     };
 
-    // Skanowanie kodu z aparatu dla konkretnej pozycji z paragonu
     window.startReceiptBarcodeScanner = (idx) => {
       const item = parsedReceiptItems[idx];
       if (!item) return;
@@ -782,7 +1007,6 @@
       }
     };
 
-    // Odczyt kodu ze zdjęcia z urządzenia dla konkretnej pozycji z paragonu
     window.scanReceiptItemBarcodeFile = async (event, idx) => {
       const file = event.target.files?.[0];
       const item = parsedReceiptItems[idx];
@@ -834,7 +1058,7 @@
             </button>
           </div>
 
-          <!-- Wiersz 2: Ilość (- / +) + Jednostka + Data ważności -->
+          <!-- Wiersz 2: Ilość (- / +) + Jednostka + Data ważności + Skaner daty -->
           <div class="flex flex-wrap items-center gap-1.5">
             <div class="flex items-center">
               <button type="button" onclick="adjustReceiptQty(${idx}, -1)" class="px-2 py-1 bg-slate-200 hover:bg-slate-300 rounded-l-lg font-bold border border-r-0 border-slate-300">-</button>
@@ -846,9 +1070,15 @@
             <select onchange="parsedReceiptItems[${idx}].unit = this.value" class="p-1 border rounded-lg bg-white">
               ${['szt', 'kg', 'g', 'l', 'op'].map(u => `<option value="${u}" ${item.unit === u ? 'selected' : ''}>${u}</option>`).join('')}
             </select>
-            <input type="date" value="${escapeHtml(item.expiryDate || '')}"
-              onchange="parsedReceiptItems[${idx}].expiryDate = this.value"
-              class="flex-1 min-w-[120px] p-1 border rounded-lg bg-white" title="Data przydatności" />
+            <div class="flex-1 min-w-[140px] flex gap-1">
+              <input type="date" value="${escapeHtml(item.expiryDate || '')}"
+                onchange="parsedReceiptItems[${idx}].expiryDate = this.value"
+                class="flex-1 min-w-0 p-1 border rounded-lg bg-white" title="Data przydatności" />
+              <label class="bg-slate-700 hover:bg-slate-900 text-white px-2 py-1 rounded-lg cursor-pointer shrink-0 flex items-center justify-center" title="Skanuj datę ważności aparatem">
+                <i class="fa-solid fa-camera text-[11px]"></i>
+                <input type="file" accept="image/*" capture="environment" onchange="scanReceiptItemExpiryFile(event, ${idx})" class="hidden" />
+              </label>
+            </div>
           </div>
 
           <!-- Wiersz 3: Lokalizacja + Kategoria -->
@@ -986,8 +1216,13 @@
       const sortBy = document.getElementById('sortSelect').value;
       const today = new Date().toISOString().split('T')[0];
 
+      // Jeśli wybrano lokalizacje w filtrze, najpierw filtrujemy partie produktów
+      const filteredProducts = selectedLocations.size > 0
+        ? products.filter(p => selectedLocations.has(p.location || ''))
+        : products;
+
       const groupsMap = new Map();
-      for (const p of products) {
+      for (const p of filteredProducts) {
         const key = (p.name || 'Bez nazwy').trim().toLowerCase();
         if (!groupsMap.has(key)) {
           groupsMap.set(key, { key, name: (p.name || 'Bez nazwy').trim(), category: p.category || '', unit: p.unit || 'szt', items: [] });
@@ -1132,6 +1367,7 @@
       document.getElementById('editId').value = '';
       document.getElementById('addedDate').value = new Date().toISOString().split('T')[0];
       document.getElementById('offStatus').textContent = '';
+      document.getElementById('expiryOcrStatus').classList.add('hidden');
       document.getElementById('modalTitle').textContent = 'Dodaj produkt';
       renderDictSelects();
       document.getElementById('productModal').classList.remove('hidden');
