@@ -30,7 +30,7 @@
     </div>
   </header>
 
-  <!-- Ekran logowania (widoczny tylko dla trybu e-mail/hasło gdy niezalogowany) -->
+  <!-- Ekran logowania -->
   <div id="authGate" class="hidden max-w-sm mx-auto mt-10 px-4">
     <div class="bg-white rounded-xl p-6 shadow-md space-y-4">
       <div class="text-center">
@@ -82,7 +82,7 @@
       </select>
     </div>
 
-    <!-- Pasek akcji dla Listy zakupów (Kopiuj / Wyślij) -->
+    <!-- Pasek akcji dla Listy zakupów -->
     <div id="shoppingActions" class="hidden max-w-2xl mx-auto mt-3 px-3">
       <div class="bg-amber-50 border border-amber-200 rounded-xl p-2.5 flex items-center justify-between gap-2 shadow-sm">
         <span id="copyFeedback" class="text-xs font-medium text-amber-800 pl-1">
@@ -128,7 +128,7 @@
         <div>
           <label class="text-xs font-semibold text-slate-600">Kod kreskowy (EAN/UPC)</label>
           <div class="flex gap-1.5">
-            <input id="barcode" type="text" placeholder="np. 5900512300108" class="flex-1 min-w-0 p-2 border rounded-lg text-sm" />
+            <input id="barcode" type="text" placeholder="np. 20192396" class="flex-1 min-w-0 p-2 border rounded-lg text-sm" />
             <button type="button" onclick="startScanner()" class="bg-slate-800 hover:bg-slate-900 text-white px-2.5 rounded-lg" title="Skanuj kamerą">
               <i class="fa-solid fa-barcode"></i>
             </button>
@@ -136,7 +136,7 @@
               <i class="fa-solid fa-image"></i>
               <input id="barcodeFileInput" type="file" accept="image/*" onchange="scanBarcodeFromFile(event)" class="hidden" />
             </label>
-            <button type="button" onclick="lookupOpenFoodFacts()" class="bg-blue-600 hover:bg-blue-700 text-white px-2.5 rounded-lg text-xs font-semibold" title="Pobierz z Open Food Facts">
+            <button type="button" onclick="lookupOpenFoodFacts()" class="bg-blue-600 hover:bg-blue-700 text-white px-2.5 rounded-lg text-xs font-semibold" title="Szukaj w bazie domowej i Open Food Facts">
               Szukaj
             </button>
           </div>
@@ -146,7 +146,7 @@
         <div class="grid grid-cols-3 gap-2">
           <div class="col-span-2">
             <label class="text-xs font-semibold text-slate-600">Nazwa *</label>
-            <input id="name" type="text" required placeholder="np. Mleko" class="w-full p-2 border rounded-lg text-sm" />
+            <input id="name" type="text" required placeholder="np. Groszek konserwowy" class="w-full p-2 border rounded-lg text-sm" />
           </div>
           <div>
             <label class="text-xs font-semibold text-slate-600">Wariant / Typ</label>
@@ -168,7 +168,11 @@
         <div class="grid grid-cols-3 gap-2">
           <div>
             <label class="text-xs font-semibold text-slate-600">Ilość *</label>
-            <input id="quantity" type="number" step="0.01" required value="1" class="w-full p-2 border rounded-lg text-sm" />
+            <div class="flex items-center">
+              <button type="button" onclick="adjustModalQty(-1)" class="px-2.5 py-2 bg-slate-200 hover:bg-slate-300 rounded-l-lg font-bold text-sm border border-r-0 border-slate-300">-</button>
+              <input id="quantity" type="number" step="0.01" required value="1" class="w-full min-w-0 p-2 border border-slate-300 text-sm text-center" />
+              <button type="button" onclick="adjustModalQty(1)" class="px-2.5 py-2 bg-slate-200 hover:bg-slate-300 rounded-r-lg font-bold text-sm border border-l-0 border-slate-300">+</button>
+            </div>
           </div>
           <div>
             <label class="text-xs font-semibold text-slate-600">Jednostka</label>
@@ -205,7 +209,7 @@
     </div>
   </div>
 
-  <!-- Modal Ustawień (Firebase + Kopia zapasowa JSON + Lokalizacje + Kategorie) -->
+  <!-- Modal Ustawień -->
   <div id="settingsModal" class="fixed inset-0 bg-black/50 hidden z-50 flex items-center justify-center p-3">
     <div class="bg-white rounded-xl w-full max-w-md max-h-[90vh] overflow-y-auto p-5 shadow-2xl">
       <div class="flex justify-between items-center mb-4">
@@ -300,7 +304,7 @@
     } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 
     const DEFAULT_CFG = {
-      databaseURL: "https://magazyn-test-c5964-default-rtdb.europe-west1.firebasedatabase.app/",
+      databaseURL: "https://lista-9c0c4-default-rtdb.europe-west1.firebasedatabase.app/",
       authMode: "public",
       apiKey: ""
     };
@@ -308,15 +312,12 @@
     function loadFirebaseCfg() {
       try {
         const saved = JSON.parse(localStorage.getItem('magazyn_firebase_cfg') || 'null');
-        if (saved && saved.databaseURL) {
-          return { ...DEFAULT_CFG, ...saved };
-        }
+        if (saved && saved.databaseURL) return { ...DEFAULT_CFG, ...saved };
       } catch {}
       return { ...DEFAULT_CFG };
     }
 
     const activeCfg = loadFirebaseCfg();
-
     document.getElementById('cfgDbUrl').value = activeCfg.databaseURL;
     document.getElementById('cfgAuthMode').value = activeCfg.authMode;
     document.getElementById('cfgApiKey').value = activeCfg.apiKey || '';
@@ -331,14 +332,8 @@
       const databaseURL = document.getElementById('cfgDbUrl').value.trim();
       const authMode = document.getElementById('cfgAuthMode').value;
       const apiKey = document.getElementById('cfgApiKey').value.trim();
-      if (!databaseURL) {
-        alert("Podaj adres bazy Firebase (Database URL).");
-        return;
-      }
-      if (authMode !== 'public' && !apiKey) {
-        alert("Dla wybranego sposobu logowania podaj Web API Key.");
-        return;
-      }
+      if (!databaseURL) return alert("Podaj adres bazy Firebase (Database URL).");
+      if (authMode !== 'public' && !apiKey) return alert("Dla wybranego sposobu logowania podaj Web API Key.");
       localStorage.setItem('magazyn_firebase_cfg', JSON.stringify({ databaseURL, authMode, apiKey }));
       location.reload();
     };
@@ -367,7 +362,7 @@
     let html5QrCode = null;
 
     const DEFAULT_LOCATIONS = ["Lodówka", "Szafa w przedpokoju", "Składzik", "Szafka przy lodówce", "Szafka nad zlewem", "Zamrażarka"];
-    const DEFAULT_CATEGORIES = ["Nabiał", "Mięso", "Warzywa", "Owoce", "Pieczywo", "Sypkie", "Napoje", "Chemia"];
+    const DEFAULT_CATEGORIES = ["Nabiał", "Mięso", "Warzywa", "Owoce", "Pieczywo", "Sypkie", "Konserwy", "Napoje", "Chemia"];
 
     function showBackupStatus(msg, isError = false) {
       const el = document.getElementById('backupStatus');
@@ -385,20 +380,17 @@
           get(ref(db, 'locations')),
           get(ref(db, 'categories'))
         ]);
-
         const backup = {
           exportedAt: new Date().toISOString(),
           products: prodSnap.val() || {},
           locations: locSnap.val() || {},
           categories: catSnap.val() || {}
         };
-
         const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
-        const dateStr = new Date().toISOString().split('T')[0];
         a.href = url;
-        a.download = `domowy-magazyn-backup-${dateStr}.json`;
+        a.download = `domowy-magazyn-backup-${new Date().toISOString().split('T')[0]}.json`;
         document.body.appendChild(a);
         a.click();
         document.body.removeChild(a);
@@ -413,16 +405,9 @@
       const file = event.target.files?.[0];
       if (!file) return;
       try {
-        const text = await file.text();
-        const data = JSON.parse(text);
-        if (typeof data !== 'object' || data === null) {
-          throw new Error("Nieprawidłowy format pliku JSON.");
-        }
-        const ok = confirm("Import zastąpi obecne dane w bazie Firebase (produkty, lokalizacje i kategorie). Kontynuować?");
-        if (!ok) {
-          event.target.value = '';
-          return;
-        }
+        const data = JSON.parse(await file.text());
+        if (typeof data !== 'object' || data === null) throw new Error("Nieprawidłowy format pliku JSON.");
+        if (!confirm("Import zastąpi obecne dane w bazie Firebase. Kontynuować?")) { event.target.value = ''; return; }
         showBackupStatus("Importuję dane do Firebase...");
         const updates = [];
         if (data.products !== undefined) updates.push(set(ref(db, 'products'), data.products));
@@ -442,9 +427,7 @@
       try {
         const snap = await get(nodeRef);
         if (!snap.exists()) {
-          for (const name of defaults) {
-            await push(nodeRef, { name });
-          }
+          for (const name of defaults) await push(nodeRef, { name });
         }
       } catch (err) {
         console.error(`Błąd inicjalizacji ${node}:`, err);
@@ -454,7 +437,6 @@
     function startDataListeners() {
       if (dataInitialized) return;
       dataInitialized = true;
-
       initDictionary('locations', DEFAULT_LOCATIONS);
       initDictionary('categories', DEFAULT_CATEGORIES);
 
@@ -491,16 +473,13 @@
     } else {
       auth = getAuth(app);
       if (activeCfg.authMode === 'anonymous') {
-        signInAnonymously(auth)
-          .then(() => startDataListeners())
-          .catch((err) => {
-            document.getElementById('productList').innerHTML =
-              `<div class="bg-red-50 text-red-700 p-4 rounded-lg text-sm">Błąd logowania anonimowego: ${err.message}</div>`;
-          });
+        signInAnonymously(auth).then(startDataListeners).catch(err => {
+          document.getElementById('productList').innerHTML =
+            `<div class="bg-red-50 text-red-700 p-4 rounded-lg text-sm">Błąd logowania anonimowego: ${err.message}</div>`;
+        });
       } else if (activeCfg.authMode === 'email') {
         document.getElementById('appContent').classList.add('hidden');
         document.getElementById('authGate').classList.remove('hidden');
-
         onAuthStateChanged(auth, (user) => {
           if (user) {
             document.getElementById('authGate').classList.add('hidden');
@@ -522,12 +501,8 @@
       const pass = document.getElementById('authPassword').value;
       const errEl = document.getElementById('authError');
       errEl.classList.add('hidden');
-      try {
-        await signInWithEmailAndPassword(auth, email, pass);
-      } catch (err) {
-        errEl.textContent = "Błąd logowania: " + err.message;
-        errEl.classList.remove('hidden');
-      }
+      try { await signInWithEmailAndPassword(auth, email, pass); }
+      catch (err) { errEl.textContent = "Błąd logowania: " + err.message; errEl.classList.remove('hidden'); }
     });
 
     window.registerUser = async () => {
@@ -535,22 +510,19 @@
       const pass = document.getElementById('authPassword').value;
       const errEl = document.getElementById('authError');
       errEl.classList.add('hidden');
-      if (!email || !pass) {
-        errEl.textContent = "Podaj e-mail i hasło.";
-        errEl.classList.remove('hidden');
-        return;
-      }
-      try {
-        await createUserWithEmailAndPassword(auth, email, pass);
-      } catch (err) {
-        errEl.textContent = "Błąd rejestracji: " + err.message;
-        errEl.classList.remove('hidden');
-      }
+      if (!email || !pass) { errEl.textContent = "Podaj e-mail i hasło."; errEl.classList.remove('hidden'); return; }
+      try { await createUserWithEmailAndPassword(auth, email, pass); }
+      catch (err) { errEl.textContent = "Błąd rejestracji: " + err.message; errEl.classList.remove('hidden'); }
     };
 
-    window.logoutUser = async () => {
-      if (auth) await signOut(auth);
-      location.reload();
+    window.logoutUser = async () => { if (auth) await signOut(auth); location.reload(); };
+
+    // Przyciski - / + w modalu dodawania/edycji
+    window.adjustModalQty = (delta) => {
+      const input = document.getElementById('quantity');
+      const val = parseFloat(input.value) || 0;
+      const next = Math.max(0, Number((val + delta).toFixed(2)));
+      input.value = next;
     };
 
     function renderDictSelects() {
@@ -558,22 +530,17 @@
       const catSelect = document.getElementById('category');
       const curLoc = locSelect.value;
       const curCat = catSelect.value;
-
       locSelect.innerHTML = `<option value="">-- Wybierz --</option>` +
         locations.map(l => `<option value="${escapeHtml(l.name)}">${escapeHtml(l.name)}</option>`).join('');
       catSelect.innerHTML = `<option value="">-- Wybierz --</option>` +
         categories.map(c => `<option value="${escapeHtml(c.name)}">${escapeHtml(c.name)}</option>`).join('');
-
       if (curLoc) locSelect.value = curLoc;
       if (curCat) catSelect.value = curCat;
     }
 
     function renderDictLists() {
-      const locContainer = document.getElementById('locationsList');
-      const catContainer = document.getElementById('categoriesList');
-
-      locContainer.innerHTML = locations.map(item => dictRowHtml('locations', item)).join('') || '<p class="text-xs text-slate-400">Brak wpisów.</p>';
-      catContainer.innerHTML = categories.map(item => dictRowHtml('categories', item)).join('') || '<p class="text-xs text-slate-400">Brak wpisów.</p>';
+      document.getElementById('locationsList').innerHTML = locations.map(item => dictRowHtml('locations', item)).join('') || '<p class="text-xs text-slate-400">Brak wpisów.</p>';
+      document.getElementById('categoriesList').innerHTML = categories.map(item => dictRowHtml('categories', item)).join('') || '<p class="text-xs text-slate-400">Brak wpisów.</p>';
     }
 
     function dictRowHtml(node, item) {
@@ -582,15 +549,10 @@
         <div class="flex justify-between items-center bg-slate-50 border rounded-lg px-3 py-1.5 text-sm">
           <span>${escapeHtml(item.name)}</span>
           <div class="flex gap-2">
-            <button onclick="editDictItem('${node}', '${item.id}', '${safeName}')" class="text-blue-600 hover:text-blue-800" title="Edytuj">
-              <i class="fa-solid fa-pen"></i>
-            </button>
-            <button onclick="deleteDictItem('${node}', '${item.id}')" class="text-red-500 hover:text-red-700" title="Usuń">
-              <i class="fa-solid fa-trash"></i>
-            </button>
+            <button onclick="editDictItem('${node}', '${item.id}', '${safeName}')" class="text-blue-600 hover:text-blue-800" title="Edytuj"><i class="fa-solid fa-pen"></i></button>
+            <button onclick="deleteDictItem('${node}', '${item.id}')" class="text-red-500 hover:text-red-700" title="Usuń"><i class="fa-solid fa-trash"></i></button>
           </div>
-        </div>
-      `;
+        </div>`;
     }
 
     function escapeHtml(str) {
@@ -611,16 +573,12 @@
         const trimmed = newName.trim();
         await update(ref(db, `${node}/${id}`), { name: trimmed });
         const field = node === 'locations' ? 'location' : 'category';
-        products.filter(p => p[field] === oldName).forEach(p => {
-          update(ref(db, `products/${p.id}`), { [field]: trimmed });
-        });
+        products.filter(p => p[field] === oldName).forEach(p => update(ref(db, `products/${p.id}`), { [field]: trimmed }));
       }
     };
 
     window.deleteDictItem = async (node, id) => {
-      if (confirm("Usunąć tę pozycję z listy?")) {
-        await remove(ref(db, `${node}/${id}`));
-      }
+      if (confirm("Usunąć tę pozycję z listy?")) await remove(ref(db, `${node}/${id}`));
     };
 
     window.openSettingsModal = () => document.getElementById('settingsModal').classList.remove('hidden');
@@ -638,11 +596,8 @@
     };
 
     window.toggleGroup = (key) => {
-      if (expandedGroups.has(key)) {
-        expandedGroups.delete(key);
-      } else {
-        expandedGroups.add(key);
-      }
+      if (expandedGroups.has(key)) expandedGroups.delete(key);
+      else expandedGroups.add(key);
       render();
     };
 
@@ -653,9 +608,7 @@
       for (const g of lastShoppingGroups) {
         const variantInfo = g.variants.length ? ` (${g.variants.join(', ')})` : '';
         const unitStr = g.sameUnit ? ` ${g.unit}` : '';
-        const missing = g.maxMinStock > g.totalQty
-          ? ` — dokup min. ${Number((g.maxMinStock - g.totalQty).toFixed(2))}${unitStr}`
-          : '';
+        const missing = g.maxMinStock > g.totalQty ? ` — dokup min. ${Number((g.maxMinStock - g.totalQty).toFixed(2))}${unitStr}` : '';
         lines.push(`• ${g.name}${variantInfo} [stan: ${g.totalQty}${unitStr} / min: ${g.maxMinStock}${unitStr}]${missing}`);
       }
       return lines.join('\n');
@@ -663,25 +616,17 @@
 
     function showCopyFeedback(msg) {
       const el = document.getElementById('copyFeedback');
-      const prev = `<i class="fa-solid fa-basket-shopping mr-1"></i>Gotowe do wysłania`;
       el.innerHTML = `<i class="fa-solid fa-check text-emerald-600 mr-1"></i>${msg}`;
-      setTimeout(() => { el.innerHTML = prev; }, 2500);
+      setTimeout(() => { el.innerHTML = `<i class="fa-solid fa-basket-shopping mr-1"></i>Gotowe do wysłania`; }, 2500);
     }
 
     window.copyShoppingList = async () => {
       const text = buildShoppingListText();
       if (!text) return;
-      try {
-        await navigator.clipboard.writeText(text);
-        showCopyFeedback("Skopiowano do schowka!");
-      } catch {
-        const ta = document.createElement('textarea');
-        ta.value = text;
-        document.body.appendChild(ta);
-        ta.select();
-        document.execCommand('copy');
-        document.body.removeChild(ta);
-        showCopyFeedback("Skopiowano do schowka!");
+      try { await navigator.clipboard.writeText(text); showCopyFeedback("Skopiowano do schowka!"); }
+      catch {
+        const ta = document.createElement('textarea'); ta.value = text; document.body.appendChild(ta); ta.select();
+        document.execCommand('copy'); document.body.removeChild(ta); showCopyFeedback("Skopiowano do schowka!");
       }
     };
 
@@ -689,12 +634,8 @@
       const text = buildShoppingListText();
       if (!text) return;
       if (navigator.share) {
-        try {
-          await navigator.share({ title: 'Lista zakupów', text });
-          return;
-        } catch (err) {
-          if (err.name === 'AbortError') return;
-        }
+        try { await navigator.share({ title: 'Lista zakupów', text }); return; }
+        catch (err) { if (err.name === 'AbortError') return; }
       }
       window.copyShoppingList();
     };
@@ -708,13 +649,7 @@
       for (const p of products) {
         const key = (p.name || 'Bez nazwy').trim().toLowerCase();
         if (!groupsMap.has(key)) {
-          groupsMap.set(key, {
-            key,
-            name: (p.name || 'Bez nazwy').trim(),
-            category: p.category || '',
-            unit: p.unit || 'szt',
-            items: []
-          });
+          groupsMap.set(key, { key, name: (p.name || 'Bez nazwy').trim(), category: p.category || '', unit: p.unit || 'szt', items: [] });
         }
         const g = groupsMap.get(key);
         g.items.push(p);
@@ -736,44 +671,25 @@
 
       const shoppingGroups = allGroups.filter(g => g.isLow);
       lastShoppingGroups = shoppingGroups;
-
       document.getElementById('count-all').textContent = allGroups.length;
       document.getElementById('count-shop').textContent = shoppingGroups.length;
-
-      const actionsBar = document.getElementById('shoppingActions');
-      if (currentTab === 'shopping' && shoppingGroups.length > 0) {
-        actionsBar.classList.remove('hidden');
-      } else {
-        actionsBar.classList.add('hidden');
-      }
+      document.getElementById('shoppingActions').classList.toggle('hidden', !(currentTab === 'shopping' && shoppingGroups.length > 0));
 
       let list = currentTab === 'shopping' ? shoppingGroups : allGroups;
-
       if (q) {
         list = list.filter(g =>
-          g.name.toLowerCase().includes(q) ||
-          g.category.toLowerCase().includes(q) ||
-          g.items.some(i =>
-            (i.variant || '').toLowerCase().includes(q) ||
-            (i.location || '').toLowerCase().includes(q) ||
-            (i.barcode || '').includes(q)
-          )
+          g.name.toLowerCase().includes(q) || g.category.toLowerCase().includes(q) ||
+          g.items.some(i => (i.variant || '').toLowerCase().includes(q) || (i.location || '').toLowerCase().includes(q) || (i.barcode || '').includes(q))
         );
       }
 
       list.sort((a, b) => {
-        if (sortBy === 'name') {
-          return a.name.localeCompare(b.name, 'pl');
-        }
+        if (sortBy === 'name') return a.name.localeCompare(b.name, 'pl');
         if (sortBy === 'location') {
-          const la = a.locations[0] || 'zzz';
-          const lb = b.locations[0] || 'zzz';
-          const cmp = la.localeCompare(lb, 'pl');
+          const cmp = (a.locations[0] || 'zzz').localeCompare(b.locations[0] || 'zzz', 'pl');
           return cmp !== 0 ? cmp : a.name.localeCompare(b.name, 'pl');
         }
-        const da = a.earliestExpiry || '9999-12-31';
-        const dbDate = b.earliestExpiry || '9999-12-31';
-        return da.localeCompare(dbDate);
+        return (a.earliestExpiry || '9999-12-31').localeCompare(b.earliestExpiry || '9999-12-31');
       });
 
       const container = document.getElementById('productList');
@@ -787,7 +703,6 @@
         const borderClass = g.hasExpired ? 'border-l-4 border-red-600' : (g.isLow ? 'border-l-4 border-amber-500' : 'border-l-4 border-emerald-500');
         const safeKey = g.key.replace(/'/g, "\\'");
         const firstItemJson = escapeHtml(JSON.stringify(g.items[0]));
-
         const qtyBadge = g.sameUnit
           ? `<div class="text-lg font-bold text-slate-800 leading-none">${g.totalQty} <span class="text-xs font-medium text-slate-500">${escapeHtml(g.unit)}</span></div>`
           : `<div class="text-xs font-bold text-slate-700">${g.items.length} partii</div>`;
@@ -804,14 +719,12 @@
                   ${g.hasExpired ? `<span class="text-[11px] bg-red-100 text-red-700 px-2 py-0.5 rounded-full font-semibold">Przeterminowane</span>` : ''}
                   ${g.isLow ? `<span class="text-[11px] bg-amber-100 text-amber-800 px-2 py-0.5 rounded-full font-semibold">Dokup</span>` : ''}
                 </div>
-
                 <div class="text-xs text-slate-500 mt-1 flex flex-wrap gap-x-3 gap-y-0.5">
                   ${g.variants.length ? `<span><i class="fa-solid fa-tags mr-1 text-blue-500"></i>${g.variants.map(escapeHtml).join(', ')}</span>` : ''}
                   <span><i class="fa-solid fa-location-dot mr-1"></i>${g.locations.length ? g.locations.map(escapeHtml).join(', ') : 'Brak'}</span>
                   <span><i class="fa-regular fa-calendar mr-1"></i>Najbliższa: <b>${escapeHtml(g.earliestExpiry || '—')}</b></span>
                 </div>
               </div>
-
               <div class="text-right shrink-0">
                 ${qtyBadge}
                 <div class="text-[10px] text-slate-400 mt-0.5">min: ${g.maxMinStock}</div>
@@ -832,12 +745,12 @@
                           </span>
                           ${isExp ? `<span class="text-[10px] bg-red-100 text-red-700 px-1.5 py-0.5 rounded font-semibold">Po terminie</span>` : ''}
                         </div>
-                        <div class="text-[11px] text-slate-500 mt-0.5 flex flex-wrap gap-x-2.5">
+                        <div class="text-[11px] text-slate-500 mt-0.5 flex flex-wrap gap-x-2.5 gap-y-0.5">
                           <span><i class="fa-solid fa-location-dot mr-1"></i>${escapeHtml(p.location || 'Brak')}</span>
                           <span><i class="fa-regular fa-calendar mr-1"></i><b>${escapeHtml(p.expiryDate || '—')}</b></span>
+                          ${p.barcode ? `<span class="text-[10px] text-slate-400 font-mono"><i class="fa-solid fa-barcode mr-1"></i>${escapeHtml(p.barcode)}</span>` : ''}
                         </div>
                       </div>
-
                       <div class="flex items-center gap-1">
                         <button onclick="event.stopPropagation(); changeQty('${p.id}', -1)" class="w-7 h-7 rounded bg-white border border-slate-300 hover:bg-slate-100 font-bold">-</button>
                         <div class="text-center min-w-[40px]">
@@ -846,39 +759,31 @@
                         </div>
                         <button onclick="event.stopPropagation(); changeQty('${p.id}', 1)" class="w-7 h-7 rounded bg-white border border-slate-300 hover:bg-slate-100 font-bold">+</button>
                       </div>
-
                       <div class="flex items-center gap-1">
                         <button onclick='event.stopPropagation(); editProduct(${pJson})' class="text-blue-600 text-xs p-1" title="Edytuj"><i class="fa-solid fa-pen"></i></button>
                         <button onclick="event.stopPropagation(); deleteProduct('${p.id}')" class="text-red-500 text-xs p-1" title="Usuń"><i class="fa-solid fa-trash"></i></button>
                       </div>
-                    </div>
-                  `;
+                    </div>`;
                 }).join('')}
-
                 <div class="px-3.5 py-2 flex justify-end">
                   <button onclick='event.stopPropagation(); duplicateProduct(${firstItemJson})' class="text-xs font-semibold text-emerald-700 hover:text-emerald-900 bg-emerald-50 hover:bg-emerald-100 px-3 py-1 rounded-lg border border-emerald-200">
                     <i class="fa-solid fa-plus mr-1"></i>Dodaj kolejną partię / wariant
                   </button>
                 </div>
-              </div>
-            ` : ''}
-          </div>
-        `;
+              </div>` : ''}
+          </div>`;
       }).join('');
     };
 
     window.changeQty = async (id, delta) => {
-      const qtyRef = ref(db, `products/${id}/quantity`);
-      await runTransaction(qtyRef, (currentQty) => {
+      await runTransaction(ref(db, `products/${id}/quantity`), (currentQty) => {
         const next = (Number(currentQty) || 0) + delta;
         return next < 0 ? 0 : Number(next.toFixed(2));
       });
     };
 
     window.deleteProduct = async (id) => {
-      if (confirm("Usunąć tę partię produktu z magazynu?")) {
-        await remove(ref(db, `products/${id}`));
-      }
+      if (confirm("Usunąć tę partię produktu z magazynu?")) await remove(ref(db, `products/${id}`));
     };
 
     window.openModal = () => {
@@ -891,10 +796,7 @@
       document.getElementById('productModal').classList.remove('hidden');
     };
 
-    window.closeModal = () => {
-      stopScanner();
-      document.getElementById('productModal').classList.add('hidden');
-    };
+    window.closeModal = () => { stopScanner(); document.getElementById('productModal').classList.add('hidden'); };
 
     window.editProduct = (p) => {
       openModal();
@@ -944,62 +846,114 @@
         expiryDate: document.getElementById('expiryDate').value,
         addedDate: document.getElementById('addedDate').value || new Date().toISOString().split('T')[0]
       };
-
-      if (id) {
-        await set(ref(db, `products/${id}`), data);
-      } else {
-        await push(ref(db, 'products'), data);
-      }
+      if (id) await set(ref(db, `products/${id}`), data);
+      else await push(ref(db, 'products'), data);
       expandedGroups.add(nameVal.toLowerCase());
       closeModal();
     });
 
-    // Wielostopniowe wyszukiwanie produktu: Open Food Facts -> Open Products Facts -> Google
+    // Inteligentne mapowanie kategorii z Open Food Facts na ogólne kategorie domowe (nie tworzy śmieciowych kategorii)
+    function mapCategoryFromOff(rawCategories, productName) {
+      const text = `${rawCategories || ''} ${productName || ''}`.toLowerCase();
+      const rules = [
+        { cat: 'Konserwy', keywords: ['konserw', 'canned', 'puszk', 'tinned', 'marynowan', 'zalewi'] },
+        { cat: 'Nabiał', keywords: ['mleko', 'milk', 'ser ', 'cheese', 'jogurt', 'yogurt', 'kefir', 'śmietan', 'masło', 'butter', 'dairy', 'nabiał'] },
+        { cat: 'Mięso', keywords: ['mięso', 'meat', 'kurczak', 'wołow', 'wieprz', 'szynka', 'kiełbas', 'drób', 'indyk', 'ryba', 'tuńczyk'] },
+        { cat: 'Napoje', keywords: ['sok', 'juice', 'napój', 'beverage', 'drink', 'woda', 'water', 'cola', 'herbata', 'kawa', 'tea', 'coffee'] },
+        { cat: 'Sypkie', keywords: ['makaron', 'pasta', 'ryż', 'rice', 'kasza', 'mąka', 'flour', 'cukier', 'sugar', 'płatki', 'cereal'] },
+        { cat: 'Pieczywo', keywords: ['chleb', 'bread', 'bułk', 'pieczywo', 'bakery', 'tost'] },
+        { cat: 'Warzywa', keywords: ['warzyw', 'vegetable', 'groszek', 'kukurydz', 'fasol', 'pomidor', 'ogórek', 'marchew'] },
+        { cat: 'Owoce', keywords: ['owoc', 'fruit', 'jabłk', 'banan', 'pomarańcz', 'truskaw'] },
+        { cat: 'Chemia', keywords: ['chemia', 'detergent', 'płyn do', 'proszek do', 'mydło', 'soap', 'clean'] }
+      ];
+
+      // 1. Sprawdź czy którakolwiek istniejąca kategoria użytkownika pasuje bezpośrednio do tekstu
+      for (const c of categories) {
+        if (text.includes(c.name.toLowerCase())) return c.name;
+      }
+      // 2. Sprawdź reguły ogólne
+      for (const r of rules) {
+        if (r.keywords.some(kw => text.includes(kw))) {
+          const exists = categories.find(c => c.name.toLowerCase() === r.cat.toLowerCase());
+          return exists ? exists.name : r.cat;
+        }
+      }
+      return '';
+    }
+
+    // Wielostopniowe wyszukiwanie: 1. Własny Firebase -> 2. Open Food Facts -> 3. Open Products Facts -> 4. Google
     window.lookupOpenFoodFacts = async () => {
       const code = document.getElementById('barcode').value.trim();
       const status = document.getElementById('offStatus');
       if (!code) { status.textContent = "Wpisz lub zeskanuj kod."; return; }
 
-      status.innerHTML = "Szukam w Open Food Facts...";
+      // 1. Przeszukaj najpierw własną bazę Firebase po dokładnie tym samym kodzie
+      const localMatch = products.find(p => (p.barcode || '').trim() === code);
+      if (localMatch) {
+        document.getElementById('name').value = localMatch.name || '';
+        document.getElementById('variant').value = localMatch.variant || '';
+        document.getElementById('category').value = localMatch.category || '';
+        document.getElementById('location').value = localMatch.location || '';
+        document.getElementById('unit').value = localMatch.unit || 'szt';
+        document.getElementById('minStock').value = localMatch.minStock ?? 1;
+        status.textContent = `Znaleziono w Twojej bazie Firebase: "${localMatch.name}"!`;
+        status.className = "text-xs text-emerald-600 mt-1 font-medium";
+        return;
+      }
+
+      // Szukaj podobnych w Firebase (np. ten sam prefiks 6+ cyfr)
+      const similarLocal = code.length >= 6
+        ? products.find(p => p.barcode && p.barcode.startsWith(code.slice(0, 6)))
+        : null;
+
+      status.innerHTML = "Brak w bazie domowej. Szukam w Open Food Facts...";
       status.className = "text-xs text-slate-500 mt-1";
 
-      const applyProduct = async (name, categoryRaw) => {
+      const applyOffProduct = async (name, rawCats) => {
         if (name) document.getElementById('name').value = name;
-        if (categoryRaw) {
-          const firstCat = categoryRaw.split(',')[0].trim();
+        const mappedCat = mapCategoryFromOff(rawCats, name);
+        if (mappedCat) {
           const catSelect = document.getElementById('category');
-          const exists = Array.from(catSelect.options).some(opt => opt.value.toLowerCase() === firstCat.toLowerCase());
-          if (!exists && firstCat) {
-            await push(ref(db, 'categories'), { name: firstCat });
+          const exists = Array.from(catSelect.options).some(opt => opt.value.toLowerCase() === mappedCat.toLowerCase());
+          if (!exists) {
+            await push(ref(db, 'categories'), { name: mappedCat });
+            const opt = document.createElement('option');
+            opt.value = mappedCat;
+            opt.textContent = mappedCat;
+            catSelect.appendChild(opt);
           }
-          catSelect.value = firstCat;
+          catSelect.value = mappedCat;
         }
       };
 
       try {
-        // 1. Open Food Facts
+        // 2. Open Food Facts
         let res = await fetch(`https://world.openfoodfacts.org/api/v2/product/${code}.json`);
         let json = await res.json();
         if (json.status === 1 && json.product) {
-          await applyProduct(json.product.product_name_pl || json.product.product_name || '', json.product.categories);
-          status.textContent = "Znaleziono w Open Food Facts!";
+          const prodName = json.product.product_name_pl || json.product.product_name || '';
+          await applyOffProduct(prodName, json.product.categories);
+          status.textContent = "Znaleziono w Open Food Facts!" + (similarLocal ? ` (Podobny w bazie: ${similarLocal.name})` : '');
           status.className = "text-xs text-emerald-600 mt-1";
           return;
         }
 
-        // 2. Fallback: Open Products Facts
+        // 3. Open Products Facts
         status.textContent = "Brak w Open Food Facts, sprawdzam Open Products Facts...";
         res = await fetch(`https://world.openproductsfacts.org/api/v2/product/${code}.json`);
         json = await res.json();
         if (json.status === 1 && json.product) {
-          await applyProduct(json.product.product_name_pl || json.product.product_name || '', json.product.categories);
+          const prodName = json.product.product_name_pl || json.product.product_name || '';
+          await applyOffProduct(prodName, json.product.categories);
           status.textContent = "Znaleziono w Open Products Facts!";
           status.className = "text-xs text-emerald-600 mt-1";
           return;
         }
 
-        // 3. Fallback: Link do wyszukiwania w Google
-        status.innerHTML = `Nie znaleziono w darmowych bazach. <a href="https://www.google.com/search?q=${encodeURIComponent(code)}" target="_blank" class="underline text-blue-600 font-semibold">Szukaj "${escapeHtml(code)}" w Google →</a>`;
+        // 4. Fallback: podobny z Firebase lub Google
+        let msg = `Nie znaleziono w darmowych bazach. <a href="https://www.google.com/search?q=${encodeURIComponent(code)}" target="_blank" class="underline text-blue-600 font-semibold">Szukaj "${escapeHtml(code)}" w Google →</a>`;
+        if (similarLocal) msg = `Podobny kod w Twojej bazie: <b>${escapeHtml(similarLocal.name)}</b>. ` + msg;
+        status.innerHTML = msg;
         status.className = "text-xs text-amber-700 mt-1";
       } catch (err) {
         status.innerHTML = `Błąd połączenia z bazą. <a href="https://www.google.com/search?q=${encodeURIComponent(code)}" target="_blank" class="underline text-blue-600 font-semibold">Szukaj "${escapeHtml(code)}" w Google →</a>`;
@@ -1007,20 +961,14 @@
       }
     };
 
-    // Pomocnicza funkcja obracająca obraz (canvas) dla kodów ułożonych do góry nogami / pionowo
     function rotateImageFile(file, degrees) {
       return new Promise((resolve, reject) => {
         const img = new Image();
         img.onload = () => {
           const canvas = document.createElement('canvas');
           const ctx = canvas.getContext('2d');
-          if (degrees === 90 || degrees === 270) {
-            canvas.width = img.height;
-            canvas.height = img.width;
-          } else {
-            canvas.width = img.width;
-            canvas.height = img.height;
-          }
+          if (degrees === 90 || degrees === 270) { canvas.width = img.height; canvas.height = img.width; }
+          else { canvas.width = img.width; canvas.height = img.height; }
           ctx.translate(canvas.width / 2, canvas.height / 2);
           ctx.rotate((degrees * Math.PI) / 180);
           ctx.drawImage(img, -img.width / 2, -img.height / 2);
@@ -1034,36 +982,24 @@
       });
     }
 
-    // Odczyt kodu kreskowego ze zdjęcia z próbą obrotu (0°, 180°, 90°, 270°)
     window.scanBarcodeFromFile = async (event) => {
       const file = event.target.files?.[0];
       const status = document.getElementById('offStatus');
       if (!file) return;
-
       stopScanner();
       const angles = [0, 180, 90, 270];
       let foundCode = null;
-
       for (const angle of angles) {
-        status.textContent = angle === 0
-          ? "Odczytuję kod ze zdjęcia..."
-          : `Obracam zdjęcie (${angle}°) i szukam kodu...`;
+        status.textContent = angle === 0 ? "Odczytuję kod ze zdjęcia..." : `Obracam zdjęcie (${angle}°) i szukam kodu...`;
         status.className = "text-xs text-slate-500 mt-1";
-
         try {
           const testFile = angle === 0 ? file : await rotateImageFile(file, angle);
           const fileScanner = new Html5Qrcode("fileReaderTemp");
           const decodedText = await fileScanner.scanFile(testFile, false);
           fileScanner.clear();
-          if (decodedText) {
-            foundCode = decodedText;
-            break;
-          }
-        } catch {
-          // Próbujemy kolejnego kąta obrotu
-        }
+          if (decodedText) { foundCode = decodedText; break; }
+        } catch {}
       }
-
       if (foundCode) {
         document.getElementById('barcode').value = foundCode;
         status.textContent = `Odczytano kod: ${foundCode}`;
@@ -1095,9 +1031,7 @@
 
     window.stopScanner = () => {
       if (html5QrCode && html5QrCode.isScanning) {
-        html5QrCode.stop().then(() => {
-          document.getElementById('scannerContainer').classList.add('hidden');
-        }).catch(() => {});
+        html5QrCode.stop().then(() => { document.getElementById('scannerContainer').classList.add('hidden'); }).catch(() => {});
       } else {
         document.getElementById('scannerContainer').classList.add('hidden');
       }
