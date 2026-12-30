@@ -143,13 +143,21 @@
         <input id="receiptFileInput" type="file" accept="image/*" onchange="processReceiptImage(event)" class="hidden" />
       </label>
 
-      <!-- Skaner kodów kreskowych dla pozycji z paragonu -->
+      <!-- Skaner kodów kreskowych dla pozycji z paragonu (wyłącznie migawka) -->
       <div id="receiptScannerContainer" class="hidden border border-slate-300 rounded-xl p-2 bg-slate-50 space-y-2">
         <div class="flex justify-between items-center text-xs font-semibold text-slate-700 px-1">
           <span id="receiptScannerTitle">Skanowanie kodu dla pozycji...</span>
           <button type="button" onclick="stopReceiptScanner()" class="text-red-600 hover:underline">Zamknij</button>
         </div>
-        <div id="receiptReader" class="w-full rounded-lg overflow-hidden border"></div>
+        <div id="receiptReader" class="w-full rounded-lg overflow-hidden border bg-black"></div>
+        <div class="flex gap-2">
+          <button type="button" onclick="captureReceiptBarcodeSnapshot()" class="flex-1 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold shadow flex items-center justify-center gap-1.5">
+            <i class="fa-solid fa-camera"></i>Zrób zdjęcie (migawka)
+          </button>
+          <button type="button" onclick="stopReceiptScanner()" class="px-3 py-2 bg-red-100 hover:bg-red-200 text-red-700 rounded-lg text-xs font-semibold">
+            Zamknij
+          </button>
+        </div>
       </div>
 
       <!-- Pasek postępu OCR -->
@@ -201,7 +209,7 @@
         <button onclick="closeModal()" class="text-slate-400 hover:text-slate-700 text-xl"><i class="fa-solid fa-xmark"></i></button>
       </div>
 
-      <!-- Skaner kodów z kamery (z migawką) -->
+      <!-- Skaner kodów z kamery (wyłącznie migawka) -->
       <div id="scannerContainer" class="hidden mb-3 space-y-2">
         <div id="reader" class="w-full rounded-lg overflow-hidden border bg-black"></div>
         <div class="flex gap-2">
@@ -223,7 +231,7 @@
           <label class="text-xs font-semibold text-slate-600">Kod kreskowy (EAN/UPC)</label>
           <div class="flex gap-1.5">
             <input id="barcode" type="text" placeholder="np. 20192396" class="flex-1 min-w-0 p-2 border rounded-lg text-sm" />
-            <button type="button" onclick="startScanner()" class="bg-slate-800 hover:bg-slate-900 text-white px-2.5 rounded-lg" title="Skanuj kamerą">
+            <button type="button" onclick="startScanner()" class="bg-slate-800 hover:bg-slate-900 text-white px-2.5 rounded-lg" title="Skanuj kamerą (migawka)">
               <i class="fa-solid fa-barcode"></i>
             </button>
             <label class="bg-indigo-600 hover:bg-indigo-700 text-white px-2.5 rounded-lg flex items-center justify-center cursor-pointer" title="Wczytaj kod ze zdjęcia">
@@ -309,6 +317,7 @@
               </label>
             </div>
             <p id="expiryOcrStatus" class="text-[10px] text-slate-500 mt-0.5 hidden"></p>
+            <img id="expiryOcrPreview" class="hidden mt-1 max-h-12 border border-slate-300 rounded bg-white" alt="Podgląd OCR" />
           </div>
           <div>
             <label class="text-xs font-semibold text-slate-600">Data dodania</label>
