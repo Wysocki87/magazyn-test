@@ -518,39 +518,124 @@
       container.innerHTML = allBtn + btns;
     }
 
-    // === EKSTRAKCJA I SKANOWANIE DATY WAŻNOŚCI (OCR) ===
+    // === EKSTRAKCJA I SKANOWANIE DATY WAŻNOŚCI (OCR + DOT-MATRIX) ===
     function extractDateFromText(text) {
       if (!text) return '';
-      const normalized = text.replace(/O/g, '0').replace(/l/g, '1').replace(/\s+/g, ' ');
+      const normalized = text
+        .replace(/[OoQq]/g, '0')
+        .replace(/[Il|]/g, '1')
+        .replace(/[Ss]/g, '5')
+        .replace(/[Bb]/g, '8')
+        .replace(/[Zz]/g, '2')
+        .replace(/,/g, '.')
+        .replace(/\s+/g, ' ');
 
-      let m = normalized.match(/\b(20\d{2})[.\-\/](\d{1,2})[.\-\/](\d{1,2})\b/);
-      if (m) {
-        const y = m[1], mo = m[2].padStart(2, '0'), d = m[3].padStart(2, '0');
-        if (Number(mo) >= 1 && Number(mo) <= 12 && Number(d) >= 1 && Number(d) <= 31) return `${y}-${mo}-${d}`;
+      const isValidDate = (d, m, y) => {
+        const dn = Number(d), mn = Number(m), yn = Number(y);
+        return yn >= 2020 && yn <= 2045 && mn >= 1 && mn <= 12 && dn >= 1 && dn <= 31;
+      };
+
+      // YYYY.MM.DD / YYYY-MM-DD (dopuszczone spacje wokół separatorów)
+      let m = normalized.match(/(20\d{2})\s*[.\-\/]\s*(\d{1,2})\s*[.\-\/]\s*(\d{1,2})/);
+      if (m && isValidDate(m[3], m[2], m[1])) {
+        return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
       }
 
-      m = normalized.match(/\b(\d{1,2})[.\-\/](\d{1,2})[.\-\/](20\d{2}|\d{2})\b/);
+      // DD.MM.YYYY / DD-MM-YYYY / DD MM YYYY lub DD.MM.YY (dopuszczone spacje wokół kropek!)
+      m = normalized.match(/(\d{1,2})\s*[.\-\/ ]\s*(\d{1,2})\s*[.\-\/ ]\s*(20\d{2}|\d{2})/);
       if (m) {
-        const d = m[1].padStart(2, '0'), mo = m[2].padStart(2, '0');
         const y = m[3].length === 2 ? `20${m[3]}` : m[3];
-        if (Number(mo) >= 1 && Number(mo) <= 12 && Number(d) >= 1 && Number(d) <= 31) return `${y}-${mo}-${d}`;
+        if (isValidDate(m[1], m[2], y)) {
+          return `${y}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
+        }
       }
 
-      m = normalized.match(/\b(\d{1,2})[.\-\/](20\d{2})\b/);
-      if (m) {
+      // MM.YYYY / MM/YYYY (ostatni dzień miesiąca)
+      m = normalized.match(/(\d{1,2})\s*[.\-\/ ]\s*(20\d{2})/);
+      if (m && isValidDate(1, m[1], m[2])) {
         const mo = Number(m[1]), y = Number(m[2]);
-        if (mo >= 1 && mo <= 12) {
-          const lastDay = new Date(y, mo, 0).getDate();
-          return `${y}-${String(mo).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`;
-        }
+        const lastDay = new Date(y, mo, 0).getDate();
+        return `${y}-${String(mo).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`;
       }
 
       return '';
     }
 
+    // Przetwarzanie obrazu pod nadruki kropkowe (skala szarości + kontrast + progowanie + lekkie pogrubienie kropek)
+    function preprocessImageForDateOcr(file) {
+      return new Promise((resolve, reject) => {
+        const img = new Image();
+        img.onload = () => {
+          const maxDim = 1400;
+          const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+          const w = Math.max(1, Math.round(img.width * scale));
+          const h = Math.max(1, Math.round(img.height * scale));
+
+          const canvas = document.createElement('canvas');
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext('2d');
+          ctx.drawImage(img, 0, 0, w, h);
+
+          const imgData = ctx.getImageData(0, 0, w, h);
+          const d = imgData.data;
+
+          // Oblicz średnią jasność
+          let sum = 0;
+          for (let i = 0; i < d.length; i += 4) {
+            sum += 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+          }
+          const avg = sum / (d.length / 4);
+          const threshold = avg * 0.78;
+
+          // Progowanie binarne (czarny tekst na białym tle)
+          const bw = new Uint8Array(w * h);
+          for (let i = 0, p = 0; i < d.length; i += 4, p++) {
+            const gray = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+            bw[p] = gray < threshold ? 0 : 255;
+          }
+
+          // Lekkie pogrubienie ciemnych kropek (3x3 dylatacja czerni, łączy dot-matrix w ciągłe cyfry)
+          for (let y = 1; y < h - 1; y++) {
+            for (let x = 1; x < w - 1; x++) {
+              const p = y * w + x;
+              const isDarkNear =
+                bw[p] === 0 ||
+                bw[p - 1] === 0 || bw[p + 1] === 0 ||
+                bw[p - w] === 0 || bw[p + w] === 0;
+              const val = isDarkNear ? 0 : 255;
+              const idx = p * 4;
+              d[idx] = d[idx + 1] = d[idx + 2] = val;
+              d[idx + 3] = 255;
+            }
+          }
+
+          ctx.putImageData(imgData, 0, 0);
+          canvas.toBlob((blob) => {
+            if (!blob) return reject(new Error("Błąd przetwarzania obrazu"));
+            resolve(blob);
+          }, 'image/png');
+        };
+        img.onerror = reject;
+        img.src = URL.createObjectURL(file);
+      });
+    }
+
     async function ocrDateFromFile(file) {
-      const result = await Tesseract.recognize(file, 'eng');
-      return extractDateFromText(result.data.text || '');
+      // Próba 1: obraz po progowaniu i pogrubieniu kropek (najlepszy dla nadruków dot-matrix)
+      try {
+        const processedBlob = await preprocessImageForDateOcr(file);
+        const res1 = await Tesseract.recognize(processedBlob, 'eng', {
+          tessedit_char_whitelist: '0123456789./- ',
+          tessedit_pageseg_mode: '6'
+        });
+        const d1 = extractDateFromText(res1.data.text || '');
+        if (d1) return d1;
+      } catch {}
+
+      // Próba 2: surowy obraz
+      const res2 = await Tesseract.recognize(file, 'eng');
+      return extractDateFromText(res2.data.text || '');
     }
 
     window.scanExpiryDateForModal = async (event) => {
@@ -567,7 +652,7 @@
           status.textContent = `Odczytano: ${dateStr}`;
           status.className = 'text-[10px] text-emerald-700 mt-0.5 font-medium';
         } else {
-          status.textContent = 'Nie wykryto daty. Wybierz ręcznie.';
+          status.textContent = 'Nie wykryto daty. Zbliż bardziej samą datę.';
           status.className = 'text-[10px] text-amber-700 mt-0.5';
         }
       } catch (err) {
@@ -860,16 +945,12 @@
         .map(l => l.trim())
         .filter(l => l.length >= 2);
 
-      // Słowa oznaczające koniec listy produktów (podatki, suma, płatność, kupony pod spodem)
       const footerStopRegex = /^(ptu\s*[a-e]\b|kwota\s*[a-e]\b|sprzeda[żz]\s*opodatk|suma\b|razem\b|opakowania\s*zwrotne|kaucja\b|p[łl]atno[śs][ćc]\b|karta\s*p[łl]atn|got[óo]wka\b|reszta\b|z\s*lidl\s*plus\s*zaoszcz|wykorzystane\s*kupony|oferty\s*lidl\s*plus|miejsce\s*zakupu|aby\s*zwr[óo]ci[ćc]|dzi[ęe]kujemy)/i;
 
-      // Linie nagłówka sklepu oraz opisy rabatów między produktami
       const ignoreLineRegex = /(adres\s*siedziby|siedziby:|sp\.\s*z\s*o\.?o|z\s*o\.?o\.?\s*sp\.?\s*k|sp\.?\s*k\.?|nr\s*rej:|bdo\b|\bnip\b|\bul\.|\bal\.|\b\d{2}-\d{3}\b|^\d{4}-\d{2}-\d{2}|^\d{2}:\d{2}|lidl\s*plus\s*kupon|lidl\s*plus\s*oferta|taniej\s*za\b|\d+\s*%\s*taniej|rabat|upust|oszcz[ęe]dz)/i;
 
-      // Wzorzec linii z ilością i ceną (np. "1,022kg x 39.9 40.78 C" albo "3 * 4.99 14.97 C")
       const priceQtyLineRegex = /^(\d+(?:[.,]\d+)?)\s*(kg|g|l|szt\.?|op\.?)?\s*[x*×]\s*(\d+(?:[.,]\d+)?)\s+(\d+(?:[.,]\d{2}))\s*([A-Ea-e])?$/;
 
-      // Zapasowy wzorzec na wypadek połączenia nazwy i ceny w jednej linii
       const singleLinePriceRegex = /^(.+?)\s+(\d+(?:[.,]\d+)?)\s*(kg|g|l|szt\.?|op\.?)?\s*[x*×]\s*\d+(?:[.,]\d+)?\s+\d+[.,]\d{2}\s*[A-Ea-e]?$/;
 
       const result = [];
@@ -892,7 +973,6 @@
           continue;
         }
 
-        // 1. Dwuliniowy układ (nazwa w poprzedniej linii, ilość x cena w obecnej)
         const pqMatch = line.match(priceQtyLineRegex);
         if (pqMatch && lastValidName) {
           const qty = parseFloat(pqMatch[1].replace(',', '.')) || 1;
@@ -904,7 +984,6 @@
           continue;
         }
 
-        // 2. Jednoliniowy układ awaryjny
         const slMatch = line.match(singleLinePriceRegex);
         if (slMatch) {
           const namePart = slMatch[1].trim();
@@ -1487,7 +1566,6 @@
       const status = document.getElementById('offStatus');
       if (!code) { status.textContent = "Wpisz lub zeskanuj kod."; return; }
 
-      // 1. Własny katalog produktów w Firebase
       const localMatch = products.find(p => (p.barcode || '').trim() === code);
       if (localMatch) {
         document.getElementById('name').value = localMatch.name || '';
