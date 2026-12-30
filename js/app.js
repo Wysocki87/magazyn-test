@@ -9,6 +9,7 @@ import { lookupOpenFoodFacts, scanBarcodeFromFile, startScanner, stopScanner } f
 import {
   openReceiptModal, closeReceiptModal, cancelAndClearReceipt,
   applyDefaultLocationToAllReceiptItems, processReceiptImage,
+  onReceiptVariantInput, pickReceiptVariantSuggestion, hideReceiptVariantSuggestions,
   adjustReceiptQty, startReceiptBarcodeScanner, stopReceiptScanner,
   scanReceiptItemBarcodeFile, scanReceiptItemExpiry,
   renderReceiptItems, addEmptyReceiptItem, saveReceiptItemsToFirebase
@@ -36,6 +37,7 @@ Object.assign(window, {
   lookupOpenFoodFacts, scanBarcodeFromFile, startScanner, stopScanner,
   openReceiptModal, closeReceiptModal, cancelAndClearReceipt,
   applyDefaultLocationToAllReceiptItems, processReceiptImage,
+  onReceiptVariantInput, pickReceiptVariantSuggestion, hideReceiptVariantSuggestions,
   adjustReceiptQty, startReceiptBarcodeScanner, stopReceiptScanner,
   scanReceiptItemBarcodeFile, scanReceiptItemExpiry,
   renderReceiptItems, addEmptyReceiptItem, saveReceiptItemsToFirebase,
