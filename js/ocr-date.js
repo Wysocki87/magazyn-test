@@ -1,6 +1,8 @@
 import { state } from './state.js';
 import { extractDateFromText } from './utils.js';
 
+let lastOcrDebug = null; // { cropBlob, previewDataUrl, rawText, timestamp }
+
 function ensureCropModal() {
   let modal = document.getElementById('dateCropModal');
   if (modal) return modal;
@@ -303,7 +305,6 @@ function openDateCropper(file) {
   });
 }
 
-// Łączenie kropek drukarki igłowej (blur -> próg lokalny względem jasności tła -> dylatacja)
 function preprocessDotMatrix(sourceBlob, blurPx = 1.6, thresholdFactor = 0.78, dilatePasses = 1) {
   return new Promise((resolve, reject) => {
     const img = new Image();
@@ -323,7 +324,6 @@ function preprocessDotMatrix(sourceBlob, blurPx = 1.6, thresholdFactor = 0.78, d
       ctx.fillStyle = '#ffffff';
       ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-      // Delikatne rozmycie łączy pojedyncze kropki dot-matrix w ciągłe linie
       if (blurPx > 0) ctx.filter = `blur(${blurPx}px)`;
       ctx.drawImage(img, pad, pad, w, h);
       ctx.filter = 'none';
@@ -331,7 +331,6 @@ function preprocessDotMatrix(sourceBlob, blurPx = 1.6, thresholdFactor = 0.78, d
       const imgData = ctx.getImageData(pad, pad, w, h);
       const d = imgData.data;
 
-      // Wyliczenie średniej jasności
       let sum = 0;
       for (let i = 0; i < d.length; i += 4) {
         sum += 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
@@ -395,6 +394,102 @@ function showOcrPreview(dataUrl) {
   }
 }
 
+function setDebugBtnVisible(visible) {
+  const btn = document.getElementById('expiryOcrDebugBtn');
+  if (btn) btn.classList.toggle('hidden', !visible);
+}
+
+function loadImage(src) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = reject;
+    img.src = src;
+  });
+}
+
+export async function shareOcrDebugReport() {
+  if (!lastOcrDebug) return;
+
+  const cropUrl = URL.createObjectURL(lastOcrDebug.cropBlob);
+  try {
+    const origImg = await loadImage(cropUrl);
+    const procImg = lastOcrDebug.previewDataUrl ? await loadImage(lastOcrDebug.previewDataUrl) : null;
+
+    const targetW = 760;
+    const origH = Math.round((origImg.height / origImg.width) * targetW);
+    const procH = procImg ? Math.round((procImg.height / procImg.width) * targetW) : 0;
+    const headerH = 95;
+    const pad = 20;
+
+    const canvas = document.createElement('canvas');
+    canvas.width = targetW + pad * 2;
+    canvas.height = headerH + origH + (procImg ? procH + 50 : 0) + pad * 2;
+    const ctx = canvas.getContext('2d');
+
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    // Nagłówek z surowym wynikiem OCR
+    ctx.fillStyle = '#0f172a';
+    ctx.font = 'bold 20px sans-serif';
+    ctx.fillText(`Raport OCR (${lastOcrDebug.timestamp})`, pad, 34);
+
+    ctx.fillStyle = '#334155';
+    ctx.font = '16px monospace';
+    const rawLine = (lastOcrDebug.rawText || '(pusty wynik)').slice(0, 65);
+    ctx.fillText(`Tesseract: ${rawLine}`, pad, 64);
+
+    // Oryginalny wycinek
+    let y = headerH;
+    ctx.fillStyle = '#475569';
+    ctx.font = 'bold 14px sans-serif';
+    ctx.fillText('1. Oryginalny wycinek:', pad, y - 8);
+    ctx.drawImage(origImg, pad, y, targetW, origH);
+    ctx.strokeStyle = '#cbd5e1';
+    ctx.strokeRect(pad, y, targetW, origH);
+
+    // Podgląd po przetworzeniu
+    if (procImg) {
+      y += origH + 40;
+      ctx.fillStyle = '#475569';
+      ctx.fillText('2. Obraz podany do Tesseracta:', pad, y - 8);
+      ctx.drawImage(procImg, pad, y, targetW, procH);
+      ctx.strokeStyle = '#cbd5e1';
+      ctx.strokeRect(pad, y, targetW, procH);
+    }
+
+    canvas.toBlob(async (blob) => {
+      if (!blob) return;
+      const filename = `ocr-raport-${Date.now()}.png`;
+      const file = new File([blob], filename, { type: 'image/png' });
+
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        try {
+          await navigator.share({
+            files: [file],
+            title: 'Raport nieudanego odczytu daty OCR',
+            text: `Tekst z OCR: ${lastOcrDebug.rawText || '(brak)'}`
+          });
+          return;
+        } catch {}
+      }
+
+      // Fallback: pobierz plik PNG
+      const dlUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = dlUrl;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(dlUrl);
+    }, 'image/png');
+  } finally {
+    URL.revokeObjectURL(cropUrl);
+  }
+}
+
 export async function ocrDateFromFile(fileOrBlob, showPreview = false) {
   const attempts = [
     { blur: 1.8, factor: 0.80, dilate: 1, psm: '7' },
@@ -403,6 +498,7 @@ export async function ocrDateFromFile(fileOrBlob, showPreview = false) {
   ];
 
   let lastPreview = null;
+  let lastRaw = '';
   for (const a of attempts) {
     try {
       const { blob, dataUrl } = await preprocessDotMatrix(fileOrBlob, a.blur, a.factor, a.dilate);
@@ -414,6 +510,7 @@ export async function ocrDateFromFile(fileOrBlob, showPreview = false) {
         tessedit_pageseg_mode: a.psm
       });
       const text = (res.data.text || '').replace(/\s+/g, ' ').trim();
+      if (text) lastRaw = text;
       const found = extractDateFromText(text);
       if (found) return { dateStr: found, raw: text, preview: dataUrl };
     } catch {}
@@ -422,9 +519,10 @@ export async function ocrDateFromFile(fileOrBlob, showPreview = false) {
   try {
     const resRaw = await Tesseract.recognize(fileOrBlob, 'eng');
     const text = (resRaw.data.text || '').replace(/\s+/g, ' ').trim();
-    return { dateStr: extractDateFromText(text), raw: text, preview: lastPreview };
+    if (text) lastRaw = text;
+    return { dateStr: extractDateFromText(text), raw: lastRaw, preview: lastPreview };
   } catch {
-    return { dateStr: null, raw: '', preview: lastPreview };
+    return { dateStr: null, raw: lastRaw, preview: lastPreview };
   }
 }
 
@@ -434,6 +532,7 @@ export async function scanExpiryDateForModal(event) {
   if (!file) return;
   event.target.value = '';
 
+  setDebugBtnVisible(false);
   try {
     const croppedBlob = await openDateCropper(file);
     if (!croppedBlob) return;
@@ -442,16 +541,25 @@ export async function scanExpiryDateForModal(event) {
     status.className = 'text-[10px] text-slate-500 mt-0.5';
     status.classList.remove('hidden');
 
-    const { dateStr, raw } = await ocrDateFromFile(croppedBlob, true);
+    const { dateStr, raw, preview } = await ocrDateFromFile(croppedBlob, true);
     if (dateStr) {
       document.getElementById('expiryDate').value = dateStr;
       status.textContent = `Odczytano: ${dateStr}`;
       status.className = 'text-[10px] text-emerald-700 mt-0.5 font-medium';
+      lastOcrDebug = null;
+      setDebugBtnVisible(false);
     } else {
+      lastOcrDebug = {
+        cropBlob: croppedBlob,
+        previewDataUrl: preview,
+        rawText: raw || '',
+        timestamp: new Date().toLocaleString('pl-PL')
+      };
       status.textContent = raw
         ? `Nie wykryto daty (OCR widział: "${raw.slice(0, 24)}"). Zaznacz samą datę.`
         : 'Nie wykryto daty. Przybliż zdjęcie i zaznacz samą datę.';
       status.className = 'text-[10px] text-amber-700 mt-0.5';
+      setDebugBtnVisible(true);
     }
   } catch (err) {
     status.textContent = 'Błąd OCR: ' + err.message;
