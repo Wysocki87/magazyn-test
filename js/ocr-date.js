@@ -29,7 +29,7 @@ function ensureCropModal() {
       </div>
 
       <p class="text-[11px] text-slate-500">
-        Narysuj ramkę, <b>przesuwaj ją</b> łapiąc za środek lub <b>zmieniaj rozmiar</b> za narożniki i krawędzie. Przybliż zdjęcie, jeśli data jest mała.
+        Narysuj ramkę wokół samej daty (bez numeru partii typu <b>L224</b>). Możesz ją przesuwać i zmieniać rozmiar.
       </p>
 
       <div id="dateCropScrollWrap" class="relative flex-1 min-h-[220px] max-h-[54vh] overflow-auto bg-slate-900 rounded-lg p-1 select-none">
@@ -189,7 +189,6 @@ function openDateCropper(file) {
 
       modal.classList.remove('hidden');
 
-      // Dopasowanie bazowego rozmiaru wyświetlania do kontenera
       const availW = Math.max(220, scrollWrap.clientWidth - 12);
       const availH = Math.max(200, Math.round(window.innerHeight * 0.50));
       const fitScale = Math.min(availW / canvas.width, availH / canvas.height, 1);
@@ -304,18 +303,18 @@ function openDateCropper(file) {
   });
 }
 
-function preprocessDotMatrix(sourceBlob, thresholdFactor = 0.72, dilatePasses = 2) {
+// Łączenie kropek drukarki igłowej (blur -> próg lokalny względem jasności tła -> dylatacja)
+function preprocessDotMatrix(sourceBlob, blurPx = 1.6, thresholdFactor = 0.78, dilatePasses = 1) {
   return new Promise((resolve, reject) => {
     const img = new Image();
     const url = URL.createObjectURL(sourceBlob);
     img.onload = () => {
-      // Powiększ wycinek, żeby Tesseract miał wyraźne, duże cyfry
-      const targetMax = 1400;
+      const targetMax = 1200;
       const maxSide = Math.max(img.width, img.height);
-      const scale = maxSide < 600 ? Math.min(3.5, targetMax / maxSide) : Math.min(1, targetMax / maxSide);
+      const scale = maxSide < 500 ? Math.min(3, targetMax / maxSide) : Math.min(1, targetMax / maxSide);
       const w = Math.max(1, Math.round(img.width * scale));
       const h = Math.max(1, Math.round(img.height * scale));
-      const pad = 28; // Biały margines ułatwia Tesseractowi wykrycie linii
+      const pad = 28;
 
       const canvas = document.createElement('canvas');
       canvas.width = w + pad * 2;
@@ -323,7 +322,11 @@ function preprocessDotMatrix(sourceBlob, thresholdFactor = 0.72, dilatePasses = 
       const ctx = canvas.getContext('2d');
       ctx.fillStyle = '#ffffff';
       ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      // Delikatne rozmycie łączy pojedyncze kropki dot-matrix w ciągłe linie
+      if (blurPx > 0) ctx.filter = `blur(${blurPx}px)`;
       ctx.drawImage(img, pad, pad, w, h);
+      ctx.filter = 'none';
 
       const imgData = ctx.getImageData(pad, pad, w, h);
       const d = imgData.data;
@@ -342,7 +345,6 @@ function preprocessDotMatrix(sourceBlob, thresholdFactor = 0.72, dilatePasses = 
         bw[p] = gray < threshold ? 0 : 255;
       }
 
-      // Wielokrotna dylatacja (łączenie kropek drukarki igłowej)
       for (let pass = 0; pass < dilatePasses; pass++) {
         const next = new Uint8Array(bw);
         for (let y = 1; y < h - 1; y++) {
@@ -351,9 +353,7 @@ function preprocessDotMatrix(sourceBlob, thresholdFactor = 0.72, dilatePasses = 
             if (
               bw[p] === 0 ||
               bw[p - 1] === 0 || bw[p + 1] === 0 ||
-              bw[p - w] === 0 || bw[p + w] === 0 ||
-              bw[p - w - 1] === 0 || bw[p - w + 1] === 0 ||
-              bw[p + w - 1] === 0 || bw[p + w + 1] === 0
+              bw[p - w] === 0 || bw[p + w] === 0
             ) {
               next[p] = 0;
             }
@@ -373,7 +373,7 @@ function preprocessDotMatrix(sourceBlob, thresholdFactor = 0.72, dilatePasses = 
       URL.revokeObjectURL(url);
       canvas.toBlob((blob) => {
         if (!blob) return reject(new Error('Błąd przetwarzania obrazu'));
-        resolve(blob);
+        resolve({ blob, dataUrl: canvas.toDataURL('image/png') });
       }, 'image/png');
     };
     img.onerror = () => {
@@ -384,32 +384,47 @@ function preprocessDotMatrix(sourceBlob, thresholdFactor = 0.72, dilatePasses = 
   });
 }
 
-export async function ocrDateFromFile(fileOrBlob) {
-  // Próba 1: silne łączenie kropek dot-matrix + pojedyncza linia (PSM 7)
+function showOcrPreview(dataUrl) {
+  const img = document.getElementById('expiryOcrPreview');
+  if (!img) return;
+  if (dataUrl) {
+    img.src = dataUrl;
+    img.classList.remove('hidden');
+  } else {
+    img.classList.add('hidden');
+  }
+}
+
+export async function ocrDateFromFile(fileOrBlob, showPreview = false) {
   const attempts = [
-    { factor: 0.70, dilate: 2, psm: '7' },
-    { factor: 0.78, dilate: 2, psm: '6' },
-    { factor: 0.62, dilate: 3, psm: '7' }
+    { blur: 1.8, factor: 0.80, dilate: 1, psm: '7' },
+    { blur: 1.2, factor: 0.75, dilate: 2, psm: '7' },
+    { blur: 0,   factor: 0.72, dilate: 2, psm: '6' }
   ];
 
+  let lastPreview = null;
   for (const a of attempts) {
     try {
-      const processedBlob = await preprocessDotMatrix(fileOrBlob, a.factor, a.dilate);
-      const res = await Tesseract.recognize(processedBlob, 'eng', {
+      const { blob, dataUrl } = await preprocessDotMatrix(fileOrBlob, a.blur, a.factor, a.dilate);
+      lastPreview = dataUrl;
+      if (showPreview) showOcrPreview(dataUrl);
+
+      const res = await Tesseract.recognize(blob, 'eng', {
         tessedit_char_whitelist: '0123456789./- ',
         tessedit_pageseg_mode: a.psm
       });
-      const found = extractDateFromText(res.data.text || '');
-      if (found) return found;
+      const text = (res.data.text || '').replace(/\s+/g, ' ').trim();
+      const found = extractDateFromText(text);
+      if (found) return { dateStr: found, raw: text, preview: dataUrl };
     } catch {}
   }
 
-  // Fallback na oryginalny wycinek bez progowania
   try {
     const resRaw = await Tesseract.recognize(fileOrBlob, 'eng');
-    return extractDateFromText(resRaw.data.text || '');
+    const text = (resRaw.data.text || '').replace(/\s+/g, ' ').trim();
+    return { dateStr: extractDateFromText(text), raw: text, preview: lastPreview };
   } catch {
-    return null;
+    return { dateStr: null, raw: '', preview: lastPreview };
   }
 }
 
@@ -427,13 +442,15 @@ export async function scanExpiryDateForModal(event) {
     status.className = 'text-[10px] text-slate-500 mt-0.5';
     status.classList.remove('hidden');
 
-    const dateStr = await ocrDateFromFile(croppedBlob);
+    const { dateStr, raw } = await ocrDateFromFile(croppedBlob, true);
     if (dateStr) {
       document.getElementById('expiryDate').value = dateStr;
       status.textContent = `Odczytano: ${dateStr}`;
       status.className = 'text-[10px] text-emerald-700 mt-0.5 font-medium';
     } else {
-      status.textContent = 'Nie wykryto daty. Przybliż zdjęcie i zaznacz samą datę.';
+      status.textContent = raw
+        ? `Nie wykryto daty (OCR widział: "${raw.slice(0, 24)}"). Zaznacz samą datę.`
+        : 'Nie wykryto daty. Przybliż zdjęcie i zaznacz samą datę.';
       status.className = 'text-[10px] text-amber-700 mt-0.5';
     }
   } catch (err) {
@@ -456,7 +473,7 @@ export async function scanReceiptItemExpiryFile(event, idx, renderReceiptItemsCb
     item.scanNote = 'Odczytuję datę ważności...';
     renderReceiptItemsCb();
 
-    const dateStr = await ocrDateFromFile(croppedBlob);
+    const { dateStr } = await ocrDateFromFile(croppedBlob, false);
     if (dateStr) {
       item.expiryDate = dateStr;
       item.scanNote = `Odczytano datę: ${dateStr}`;
