@@ -201,10 +201,17 @@
         <button onclick="closeModal()" class="text-slate-400 hover:text-slate-700 text-xl"><i class="fa-solid fa-xmark"></i></button>
       </div>
 
-      <!-- Skaner kodów z kamery -->
-      <div id="scannerContainer" class="hidden mb-3">
-        <div id="reader" class="w-full rounded-lg overflow-hidden border"></div>
-        <button onclick="stopScanner()" class="mt-2 w-full py-1.5 bg-red-100 text-red-700 rounded-lg text-sm font-semibold">Zamknij kamerę</button>
+      <!-- Skaner kodów z kamery (z migawką) -->
+      <div id="scannerContainer" class="hidden mb-3 space-y-2">
+        <div id="reader" class="w-full rounded-lg overflow-hidden border bg-black"></div>
+        <div class="flex gap-2">
+          <button type="button" onclick="captureBarcodeSnapshot()" class="flex-1 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-sm font-bold shadow flex items-center justify-center gap-2">
+            <i class="fa-solid fa-camera"></i>Zrób zdjęcie (migawka)
+          </button>
+          <button type="button" onclick="stopScanner()" class="px-4 py-2.5 bg-red-100 hover:bg-red-200 text-red-700 rounded-lg text-sm font-semibold">
+            Zamknij
+          </button>
+        </div>
       </div>
 
       <div id="fileReaderTemp" class="hidden"></div>
