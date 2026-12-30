@@ -841,89 +841,109 @@
     };
 
     function parseReceiptText(rawText) {
-      const allLines = rawText.split('\n').map(l => l.trim()).filter(l => l.length >= 2);
+  const allLines = rawText
+    .split('\n')
+    .map(l => l.trim())
+    .filter(l => l.length >= 2);
 
-      // 1. Znajdź początek sekcji z produktami (po "PARAGON FISKALNY")
-      let startIdx = 0;
-      const headerMarkerIdx = allLines.findIndex(l => /paragon\s*fiskaln/i.test(l));
-      if (headerMarkerIdx !== -1) {
-        startIdx = headerMarkerIdx + 1;
-      }
+  // Słowa oznaczające koniec listy produktów (podatki, suma, płatność, kupony pod spodem)
+  const footerStopRegex = /^(ptu\s*[a-e]\b|kwota\s*[a-e]\b|sprzeda[żz]\s*opodatk|suma\b|razem\b|opakowania\s*zwrotne|kaucja\b|p[łl]atno[śs][ćc]\b|karta\s*p[łl]atn|got[óo]wka\b|reszta\b|z\s*lidl\s*plus\s*zaoszcz|wykorzystane\s*kupony|oferty\s*lidl\s*plus|miejsce\s*zakupu|aby\s*zwr[óo]ci[ćc]|dzi[ęe]kujemy)/i;
 
-      // 2. Słowa oznaczające koniec listy produktów (początek podliczenia podatków/płatności)
-      const footerStopRegex = /(sprzeda[żz]\s*opodatk|sprzed\.\s*opod|suma\s*ptu|suma\s*vat|suma\s*pln|\bsuma\b|\brazem\b|do\s*zap[łl]aty|nale[żz]no[śs][ćc]|rozliczenie\s*p[łl]atno|got[óo]wka|karta\s*p[łl]atn|\breszta\b|nr\s*sys|bdo:|numer\s*bdo|ptu\s*[a-e]\b)/i;
+  // Linie, które mogą występować w nagłówku sklepu lub jako opisy rabatów między produktami
+  const ignoreLineRegex = /(adres\s*siedziby|siedziby:|sp\.\s*z\s*o\.?o|z\s*o\.?o\.?\s*sp\.?\s*k|sp\.?\s*k\.?|nr\s*rej:|bdo\b|\bnip\b|\bul\.|\bal\.|\b\d{2}-\d{3}\b|^\d{4}-\d{2}-\d{2}|^\d{2}:\d{2}|lidl\s*plus\s*kupon|lidl\s*plus\s*oferta|taniej\s*za\b|\d+\s*%\s*taniej|rabat|upust|oszcz[ęe]dz)/i;
 
-      // 3. Słowa charakterystyczne dla nagłówka sklepu (jeśli "PARAGON FISKALNY" nie zostało odczytane)
-      const storeHeaderIgnore = /(sp\.\s*z\s*o\.?o|s\.a\.|ul\.|al\.|\bnip\b|tel\.|fax|www\.|@|sklep\s*nr|kasa\s*nr|kasjer|wydruk|niefiskaln|\b\d{2}-\d{3}\b|lidl|biedronka|kaufland|auchan|carrefour|[żz]abka|netto|dino|stokrotka)/i;
+  // Wzorzec linii z ilością i ceną (np. "1,022kg x 39.9 40.78 C" albo "3 * 4.99 14.97 C" albo "2 * 2.58 5.16 C")
+  const priceQtyLineRegex = /^(\d+(?:[.,]\d+)?)\s*(kg|g|l|szt\.?|op\.?)?\s*[x*×]\s*(\d+(?:[.,]\d+)?)\s+(\d+(?:[.,]\d{2}))\s*([A-Ea-e])?$/;
 
-      const result = [];
-      const map = new Map();
+  // Zapasowy wzorzec na wypadek, gdy OCR połączył nazwę i cenę w jednej linii
+  const singleLinePriceRegex = /^(.+?)\s+(\d+(?:[.,]\d+)?)\s*(kg|g|l|szt\.?|op\.?)?\s*[x*×]\s*\d+(?:[.,]\d+)?\s+\d+[.,]\d{2}\s*[A-Ea-e]?$/;
 
-      for (let i = startIdx; i < allLines.length; i++) {
-        const line = allLines[i];
-        const lower = line.toLowerCase();
+  const result = [];
+  const map = new Map();
+  let lastValidName = '';
 
-        // Koniec sekcji produktów — stop!
-        if (result.length > 0 && footerStopRegex.test(lower)) break;
+  for (let i = 0; i < allLines.length; i++) {
+    const line = allLines[i];
 
-        // Ignoruj ewentualne śmieci z nagłówka sklepu
-        if (storeHeaderIgnore.test(lower) || footerStopRegex.test(lower)) continue;
-        if (/(rabat|upust|oszcz[ęe]dz|kaucja|opakowanie)/i.test(lower)) continue;
-
-        const standaloneQtyMatch = line.match(/^(\d+(?:[.,]\d+)?)\s*(szt\.?|kg|g|l|op\.?|x|\*)\s*[x*]?\s*(\d+[.,]\d{2})?/i);
-        const lettersCount = (line.match(/[a-ząćęłńóśźżA-ZĄĆĘŁŃÓŚŹŻ]/g) || []).length;
-        if (standaloneQtyMatch && lettersCount <= 4 && result.length > 0) {
-          const lastItem = result[result.length - 1];
-          lastItem.quantity = parseFloat(standaloneQtyMatch[1].replace(',', '.')) || 1;
-          const uRaw = standaloneQtyMatch[2].toLowerCase().replace('.', '');
-          if (['kg', 'g', 'l', 'op', 'szt'].includes(uRaw)) lastItem.unit = uRaw;
-          continue;
-        }
-
-        if (lettersCount < 3) continue;
-
-        let qty = 1;
-        let unit = 'szt';
-        let cleanName = line;
-
-        const qtyMatch = line.match(/(\d+(?:[.,]\d+)?)\s*(x|\*|szt\.?|kg|g|l|op\.?)(?=\s|$|\d)/i);
-        if (qtyMatch) {
-          qty = parseFloat(qtyMatch[1].replace(',', '.')) || 1;
-          const u = qtyMatch[2].toLowerCase().replace('.', '');
-          if (['kg', 'g', 'l', 'op', 'szt'].includes(u)) unit = u;
-          cleanName = cleanName.replace(qtyMatch[0], ' ');
-        }
-
-        cleanName = cleanName
-          .replace(/\d+[.,]\d{2}\s*[A-Za-z]?$/g, '')
-          .replace(/\d+[.,]\d{2}/g, '')
-          .replace(/[^a-ząćęłńóśźżA-ZĄĆĘŁŃÓŚŹŻ0-9\s%.-]/g, ' ')
-          .replace(/\s+/g, ' ')
-          .trim();
-
-        if (cleanName.length < 3) continue;
-
-        const key = cleanName.toLowerCase();
-        if (map.has(key)) {
-          map.get(key).quantity = Number((map.get(key).quantity + qty).toFixed(2));
-        } else {
-          const itemObj = {
-            checked: true,
-            name: cleanName.charAt(0).toUpperCase() + cleanName.slice(1).toLowerCase(),
-            quantity: qty,
-            unit,
-            category: mapCategoryFromOff('', cleanName),
-            location: document.getElementById('receiptDefaultLocation').value || '',
-            expiryDate: '',
-            barcode: '',
-            scanNote: ''
-          };
-          map.set(key, itemObj);
-          result.push(itemObj);
-        }
-      }
-      return result;
+    // Stop po wejściu w sekcję podatków / podsumowania
+    if (result.length > 0 && footerStopRegex.test(line)) {
+      break;
     }
+
+    // Pomijamy linie adresu, NIP, BDO, daty oraz linie typu "Lidl Plus kupon" / "30% taniej"
+    if (ignoreLineRegex.test(line) || footerStopRegex.test(line)) {
+      lastValidName = '';
+      continue;
+    }
+
+    // Pomijamy linie, które są wyłącznie ujemną kwotą rabatu (np. "-20,44" albo "-9,00")
+    if (/^[-–—]\s*\d+[.,]\d{2}$/.test(line)) {
+      continue;
+    }
+
+    // 1. Sprawdzamy przypadek z Lidla: osobna linia "ilość x cena suma VAT"
+    const pqMatch = line.match(priceQtyLineRegex);
+    if (pqMatch && lastValidName) {
+      const qty = parseFloat(pqMatch[1].replace(',', '.')) || 1;
+      const rawUnit = (pqMatch[2] || 'szt').toLowerCase().replace('.', '');
+      const unit = ['kg', 'g', 'l', 'op', 'szt'].includes(rawUnit) ? rawUnit : 'szt';
+
+      addOrMergeReceiptItem(map, result, lastValidName, qty, unit);
+      lastValidName = '';
+      continue;
+    }
+
+    // 2. Przypadek awaryjny: wszystko w jednej linii ("Mleko 2 * 3.99 7.98 C")
+    const slMatch = line.match(singleLinePriceRegex);
+    if (slMatch) {
+      const namePart = slMatch[1].trim();
+      const qty = parseFloat(slMatch[2].replace(',', '.')) || 1;
+      const rawUnit = (slMatch[3] || 'szt').toLowerCase().replace('.', '');
+      const unit = ['kg', 'g', 'l', 'op', 'szt'].includes(rawUnit) ? rawUnit : 'szt';
+
+      if (!ignoreLineRegex.test(namePart) && namePart.length >= 3) {
+        addOrMergeReceiptItem(map, result, namePart, qty, unit);
+        lastValidName = '';
+        continue;
+      }
+    }
+
+    // 3. Jeśli linia wygląda na tekstową nazwę produktu, zapamiętujemy ją jako kandydata dla kolejnej linii z ceną
+    const lettersCount = (line.match(/[a-ząćęłńóśźżA-ZĄĆĘŁŃÓŚŹŻ]/g) || []).length;
+    if (lettersCount >= 3) {
+      lastValidName = line;
+    }
+  }
+
+  return result;
+}
+
+function addOrMergeReceiptItem(map, result, rawName, qty, unit) {
+  const cleanName = rawName
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (cleanName.length < 2) return;
+
+  const key = `${cleanName.toLowerCase()}__${unit}`;
+  if (map.has(key)) {
+    map.get(key).quantity = Number((map.get(key).quantity + qty).toFixed(3));
+  } else {
+    const itemObj = {
+      checked: true,
+      name: cleanName.charAt(0).toUpperCase() + cleanName.slice(1),
+      quantity: Number(qty.toFixed(3)),
+      unit,
+      category: mapCategoryFromOff('', cleanName),
+      location: document.getElementById('receiptDefaultLocation').value || '',
+      expiryDate: '',
+      barcode: '',
+      scanNote: ''
+    };
+    map.set(key, itemObj);
+    result.push(itemObj);
+  }
+}
 
     window.processReceiptImage = async (event) => {
       const file = event.target.files?.[0];
