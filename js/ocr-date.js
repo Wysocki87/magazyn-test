@@ -394,11 +394,6 @@ function showOcrPreview(dataUrl) {
   }
 }
 
-function setDebugBtnVisible(visible) {
-  const btn = document.getElementById('expiryOcrDebugBtn');
-  if (btn) btn.classList.toggle('hidden', !visible);
-}
-
 function loadImage(src) {
   return new Promise((resolve, reject) => {
     const img = new Image();
@@ -409,7 +404,10 @@ function loadImage(src) {
 }
 
 export async function shareOcrDebugReport() {
-  if (!lastOcrDebug) return;
+  if (!lastOcrDebug) {
+    alert('Zeskanuj najpierw datę aparatem, aby wygenerować raport OCR.');
+    return;
+  }
 
   const cropUrl = URL.createObjectURL(lastOcrDebug.cropBlob);
   try {
@@ -430,7 +428,6 @@ export async function shareOcrDebugReport() {
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-    // Nagłówek z surowym wynikiem OCR
     ctx.fillStyle = '#0f172a';
     ctx.font = 'bold 20px sans-serif';
     ctx.fillText(`Raport OCR (${lastOcrDebug.timestamp})`, pad, 34);
@@ -440,7 +437,6 @@ export async function shareOcrDebugReport() {
     const rawLine = (lastOcrDebug.rawText || '(pusty wynik)').slice(0, 65);
     ctx.fillText(`Tesseract: ${rawLine}`, pad, 64);
 
-    // Oryginalny wycinek
     let y = headerH;
     ctx.fillStyle = '#475569';
     ctx.font = 'bold 14px sans-serif';
@@ -449,7 +445,6 @@ export async function shareOcrDebugReport() {
     ctx.strokeStyle = '#cbd5e1';
     ctx.strokeRect(pad, y, targetW, origH);
 
-    // Podgląd po przetworzeniu
     if (procImg) {
       y += origH + 40;
       ctx.fillStyle = '#475569';
@@ -468,14 +463,13 @@ export async function shareOcrDebugReport() {
         try {
           await navigator.share({
             files: [file],
-            title: 'Raport nieudanego odczytu daty OCR',
+            title: 'Raport OCR daty ważności',
             text: `Tekst z OCR: ${lastOcrDebug.rawText || '(brak)'}`
           });
           return;
         } catch {}
       }
 
-      // Fallback: pobierz plik PNG
       const dlUrl = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = dlUrl;
@@ -532,7 +526,6 @@ export async function scanExpiryDateForModal(event) {
   if (!file) return;
   event.target.value = '';
 
-  setDebugBtnVisible(false);
   try {
     const croppedBlob = await openDateCropper(file);
     if (!croppedBlob) return;
@@ -542,24 +535,24 @@ export async function scanExpiryDateForModal(event) {
     status.classList.remove('hidden');
 
     const { dateStr, raw, preview } = await ocrDateFromFile(croppedBlob, true);
+
+    // Zapisuj raport zawsze (również gdy OCR coś zwrócił)
+    lastOcrDebug = {
+      cropBlob: croppedBlob,
+      previewDataUrl: preview,
+      rawText: raw || '',
+      timestamp: new Date().toLocaleString('pl-PL')
+    };
+
     if (dateStr) {
       document.getElementById('expiryDate').value = dateStr;
       status.textContent = `Odczytano: ${dateStr}`;
       status.className = 'text-[10px] text-emerald-700 mt-0.5 font-medium';
-      lastOcrDebug = null;
-      setDebugBtnVisible(false);
     } else {
-      lastOcrDebug = {
-        cropBlob: croppedBlob,
-        previewDataUrl: preview,
-        rawText: raw || '',
-        timestamp: new Date().toLocaleString('pl-PL')
-      };
       status.textContent = raw
         ? `Nie wykryto daty (OCR widział: "${raw.slice(0, 24)}"). Zaznacz samą datę.`
         : 'Nie wykryto daty. Przybliż zdjęcie i zaznacz samą datę.';
       status.className = 'text-[10px] text-amber-700 mt-0.5';
-      setDebugBtnVisible(true);
     }
   } catch (err) {
     status.textContent = 'Błąd OCR: ' + err.message;
