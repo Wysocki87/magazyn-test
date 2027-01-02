@@ -536,7 +536,6 @@ export async function scanExpiryDateForModal(event) {
 
     const { dateStr, raw, preview } = await ocrDateFromFile(croppedBlob, true);
 
-    // Zapisuj raport zawsze (również gdy OCR coś zwrócił)
     lastOcrDebug = {
       cropBlob: croppedBlob,
       previewDataUrl: preview,
