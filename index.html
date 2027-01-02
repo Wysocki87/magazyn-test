@@ -67,12 +67,15 @@
   <!-- Główna zawartość aplikacji -->
   <div id="appContent">
     <!-- Zakładki -->
-    <div class="max-w-2xl mx-auto mt-3 px-3 flex gap-2">
-      <button id="tab-inventory" onclick="switchTab('inventory')" class="flex-1 py-2 rounded-lg font-semibold bg-emerald-600 text-white shadow text-sm sm:text-base">
+    <div class="max-w-2xl mx-auto mt-3 px-3 flex gap-1.5 sm:gap-2">
+      <button id="tab-inventory" onclick="switchTab('inventory')" class="flex-1 py-2 rounded-lg font-semibold bg-emerald-600 text-white shadow text-xs sm:text-sm">
         Magazyn (<span id="count-all">0</span>)
       </button>
-      <button id="tab-shopping" onclick="switchTab('shopping')" class="flex-1 py-2 rounded-lg font-semibold bg-white text-slate-700 shadow text-sm sm:text-base">
-        Lista zakupów (<span id="count-shop">0</span>)
+      <button id="tab-shopping" onclick="switchTab('shopping')" class="flex-1 py-2 rounded-lg font-semibold bg-white text-slate-700 shadow text-xs sm:text-sm">
+        Zakupy (<span id="count-shop">0</span>)
+      </button>
+      <button id="tab-archive" onclick="switchTab('archive')" class="flex-1 py-2 rounded-lg font-semibold bg-white text-slate-700 shadow text-xs sm:text-sm">
+        Archiwum (<span id="count-archive">0</span>)
       </button>
     </div>
 
@@ -99,7 +102,7 @@
     </div>
 
     <!-- Filtry po lokalizacjach (wielokrotny wybór) -->
-    <div class="max-w-2xl mx-auto mt-2 px-3">
+    <div id="locationFiltersWrap" class="max-w-2xl mx-auto mt-2 px-3">
       <div id="locationFilters" class="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar"></div>
     </div>
 
@@ -120,7 +123,7 @@
       </div>
     </div>
 
-    <!-- Lista zgrupowanych produktów -->
+    <!-- Lista zgrupowanych produktów / Archiwum -->
     <main class="max-w-2xl mx-auto mt-3 px-3 space-y-3" id="productList">
       <div class="text-center text-slate-500 py-10">Łączenie z Firebase Realtime Database...</div>
     </main>
@@ -318,9 +321,10 @@
             </div>
             <p id="expiryOcrStatus" class="text-[10px] text-slate-500 mt-0.5 hidden"></p>
             <img id="expiryOcrPreview" class="hidden mt-1 max-h-12 border border-slate-300 rounded bg-white" alt="Podgląd OCR" />
+            <!-- Przycisk debug ZAWSZE widoczny -->
             <button id="expiryOcrDebugBtn" type="button" onclick="shareOcrDebugReport()"
-              class="hidden mt-1.5 w-full bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 px-2 py-1 rounded text-[10px] font-semibold flex items-center justify-center gap-1">
-              <i class="fa-solid fa-share-nodes"></i>Udostępnij / pobierz raport OCR
+              class="mt-1.5 w-full bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 px-2 py-1 rounded text-[10px] font-semibold flex items-center justify-center gap-1">
+              <i class="fa-solid fa-bug"></i>Raport OCR (debug)
             </button>
           </div>
           <div>
