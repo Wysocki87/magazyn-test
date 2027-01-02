@@ -101,4 +101,4 @@ const DEFAULT_CONFIG = {
   databaseURL: "https://magazyn-test-c5964-default-rtdb.europe-west1.firebasedatabase.app/",
   projectId: "magazyn-test-c5964",
   authMode: "public"
-};
+}
