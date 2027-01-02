@@ -1,8 +1,10 @@
 import { state } from './state.js';
-import { db, ref, get, push, set, update, remove } from './firebase.js';
+import { db, ref, push, set, update, remove, get } from './firebase.js';
 import { escapeHtml } from './utils.js';
 
 export function openSettingsModal() {
+  renderDictLists();
+  document.getElementById('backupStatus')?.classList.add('hidden');
   document.getElementById('settingsModal').classList.remove('hidden');
 }
 
@@ -11,130 +13,131 @@ export function closeSettingsModal() {
 }
 
 export function renderDictSelects() {
-  const locSelect = document.getElementById('location');
-  const catSelect = document.getElementById('category');
-  const recLocSelect = document.getElementById('receiptDefaultLocation');
-  const curLoc = locSelect.value;
-  const curCat = catSelect.value;
-  const curRecLoc = recLocSelect.value;
+  const catSel = document.getElementById('category');
+  const locSel = document.getElementById('location');
+  const recLocSel = document.getElementById('receiptDefaultLocation');
 
-  const locOptions = `<option value="">-- Wybierz --</option>` +
-    state.locations.map(l => `<option value="${escapeHtml(l.name)}">${escapeHtml(l.name)}</option>`).join('');
+  if (catSel) {
+    const prev = catSel.value;
+    catSel.innerHTML = `<option value="">-- Wybierz kategorię --</option>` +
+      state.categories.map(c => `<option value="${escapeHtml(c.name)}">${escapeHtml(c.name)}</option>`).join('');
+    if (prev) catSel.value = prev;
+  }
 
-  locSelect.innerHTML = locOptions;
-  recLocSelect.innerHTML = locOptions;
-  catSelect.innerHTML = `<option value="">-- Wybierz --</option>` +
-    state.categories.map(c => `<option value="${escapeHtml(c.name)}">${escapeHtml(c.name)}</option>`).join('');
+  if (locSel) {
+    const prev = locSel.value;
+    locSel.innerHTML = `<option value="">-- Wybierz lokalizację --</option>` +
+      state.locations.map(l => `<option value="${escapeHtml(l.name)}">${escapeHtml(l.name)}</option>`).join('');
+    if (prev) locSel.value = prev;
+  }
 
-  if (curLoc) locSelect.value = curLoc;
-  if (curCat) catSelect.value = curCat;
-  if (curRecLoc) recLocSelect.value = curRecLoc;
-}
-
-function dictRowHtml(node, item) {
-  const safeName = item.name.replace(/'/g, "\\'");
-  return `
-    <div class="flex justify-between items-center bg-slate-50 border rounded-lg px-3 py-1.5 text-sm">
-      <span>${escapeHtml(item.name)}</span>
-      <div class="flex gap-2">
-        <button onclick="editDictItem('${node}', '${item.id}', '${safeName}')" class="text-blue-600 hover:text-blue-800" title="Edytuj"><i class="fa-solid fa-pen"></i></button>
-        <button onclick="deleteDictItem('${node}', '${item.id}')" class="text-red-500 hover:text-red-700" title="Usuń"><i class="fa-solid fa-trash"></i></button>
-      </div>
-    </div>`;
+  if (recLocSel) {
+    const prev = recLocSel.value;
+    recLocSel.innerHTML = `<option value="">-- Brak --</option>` +
+      state.locations.map(l => `<option value="${escapeHtml(l.name)}">${escapeHtml(l.name)}</option>`).join('');
+    if (prev) recLocSel.value = prev;
+  }
 }
 
 export function renderDictLists() {
-  document.getElementById('locationsList').innerHTML =
-    state.locations.map(item => dictRowHtml('locations', item)).join('') || '<p class="text-xs text-slate-400">Brak wpisów.</p>';
-  document.getElementById('categoriesList').innerHTML =
-    state.categories.map(item => dictRowHtml('categories', item)).join('') || '<p class="text-xs text-slate-400">Brak wpisów.</p>';
+  const locList = document.getElementById('locationsList');
+  const catList = document.getElementById('categoriesList');
+
+  if (locList) {
+    locList.innerHTML = state.locations.map(item => `
+      <div class="flex items-center justify-between bg-slate-50 px-3 py-1.5 rounded-lg border text-sm">
+        <span>${escapeHtml(item.name)}</span>
+        <div class="flex gap-2">
+          <button onclick="editDictItem('locations', '${item.id}', '${escapeHtml(item.name).replace(/'/g, "\\'")}')" class="text-blue-600 hover:text-blue-800 text-xs"><i class="fa-solid fa-pen"></i></button>
+          <button onclick="deleteDictItem('locations', '${item.id}')" class="text-red-500 hover:text-red-700 text-xs"><i class="fa-solid fa-trash"></i></button>
+        </div>
+      </div>
+    `).join('');
+  }
+
+  if (catList) {
+    catList.innerHTML = state.categories.map(item => `
+      <div class="flex items-center justify-between bg-slate-50 px-3 py-1.5 rounded-lg border text-sm">
+        <span>${escapeHtml(item.name)}</span>
+        <div class="flex gap-2">
+          <button onclick="editDictItem('categories', '${item.id}', '${escapeHtml(item.name).replace(/'/g, "\\'")}')" class="text-blue-600 hover:text-blue-800 text-xs"><i class="fa-solid fa-pen"></i></button>
+          <button onclick="deleteDictItem('categories', '${item.id}')" class="text-red-500 hover:text-red-700 text-xs"><i class="fa-solid fa-trash"></i></button>
+        </div>
+      </div>
+    `).join('');
+  }
 }
 
-export async function addDictItem(node, inputId) {
+export async function addDictItem(path, inputId) {
   const input = document.getElementById(inputId);
   const val = input.value.trim();
   if (!val) return;
-  await push(ref(db, node), { name: val });
+  await push(ref(db, path), { name: val });
   input.value = '';
 }
 
-export async function editDictItem(node, id, oldName) {
-  const newName = prompt("Nowa nazwa:", oldName);
-  if (newName && newName.trim() && newName.trim() !== oldName) {
-    const trimmed = newName.trim();
-    await update(ref(db, `${node}/${id}`), { name: trimmed });
-    const field = node === 'locations' ? 'location' : 'category';
-    state.products
-      .filter(p => p[field] === oldName)
-      .forEach(p => update(ref(db, `products/${p.id}`), { [field]: trimmed }));
-  }
+export async function editDictItem(path, id, currentName) {
+  const next = prompt('Nowa nazwa:', currentName);
+  if (!next || !next.trim()) return;
+  await update(ref(db, `${path}/${id}`), { name: next.trim() });
 }
 
-export async function deleteDictItem(node, id) {
-  if (confirm("Usunąć tę pozycję z listy?")) {
-    await remove(ref(db, `${node}/${id}`));
+export async function deleteDictItem(path, id) {
+  if (confirm('Usunąć ten element?')) {
+    await remove(ref(db, `${path}/${id}`));
   }
-}
-
-function showBackupStatus(msg, isError = false) {
-  const el = document.getElementById('backupStatus');
-  el.textContent = msg;
-  el.className = `text-[11px] mt-1 ${isError ? 'text-red-600' : 'text-emerald-700'}`;
-  el.classList.remove('hidden');
-  setTimeout(() => { el.classList.add('hidden'); }, 4000);
 }
 
 export async function exportBackupJson() {
+  const status = document.getElementById('backupStatus');
   try {
-    showBackupStatus("Przygotowuję kopię zapasową...");
-    const [prodSnap, locSnap, catSnap] = await Promise.all([
-      get(ref(db, 'products')),
-      get(ref(db, 'locations')),
-      get(ref(db, 'categories'))
-    ]);
-    const backup = {
-      exportedAt: new Date().toISOString(),
-      products: prodSnap.val() || {},
-      locations: locSnap.val() || {},
-      categories: catSnap.val() || {}
-    };
-    const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
+    const snap = await get(ref(db, '/'));
+    const data = snap.val() || {};
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
     a.download = `domowy-magazyn-backup-${new Date().toISOString().split('T')[0]}.json`;
     document.body.appendChild(a);
     a.click();
-    document.body.removeChild(a);
+    a.remove();
     URL.revokeObjectURL(url);
-    showBackupStatus("Kopia zapasowa została pobrana!");
+    if (status) {
+      status.textContent = 'Wyeksportowano kopię zapasową JSON.';
+      status.className = 'text-[11px] text-emerald-700';
+      status.classList.remove('hidden');
+    }
   } catch (err) {
-    showBackupStatus("Błąd eksportu: " + err.message, true);
+    if (status) {
+      status.textContent = 'Błąd eksportu: ' + err.message;
+      status.className = 'text-[11px] text-red-600';
+      status.classList.remove('hidden');
+    }
   }
 }
 
 export async function importBackupJson(event) {
   const file = event.target.files?.[0];
+  const status = document.getElementById('backupStatus');
+  event.target.value = '';
   if (!file) return;
+
+  if (!confirm('Import pliku JSON nadpisze obecne dane w bazie Firebase. Kontynuować?')) return;
+
   try {
-    const data = JSON.parse(await file.text());
-    if (typeof data !== 'object' || data === null) {
-      throw new Error("Nieprawidłowy format pliku JSON.");
+    const text = await file.text();
+    const parsed = JSON.parse(text);
+    await set(ref(db, '/'), parsed);
+    if (status) {
+      status.textContent = 'Import zakończony pomyślnie!';
+      status.className = 'text-[11px] text-emerald-700 font-semibold';
+      status.classList.remove('hidden');
     }
-    if (!confirm("Import zastąpi obecne dane w bazie Firebase. Kontynuować?")) {
-      event.target.value = '';
-      return;
-    }
-    showBackupStatus("Importuję dane do Firebase...");
-    const updates = [];
-    if (data.products !== undefined) updates.push(set(ref(db, 'products'), data.products));
-    if (data.locations !== undefined) updates.push(set(ref(db, 'locations'), data.locations));
-    if (data.categories !== undefined) updates.push(set(ref(db, 'categories'), data.categories));
-    await Promise.all(updates);
-    showBackupStatus("Zaimportowano kopię zapasową!");
   } catch (err) {
-    showBackupStatus("Błąd importu: " + err.message, true);
-  } finally {
-    event.target.value = '';
+    if (status) {
+      status.textContent = 'Błąd importu: ' + err.message;
+      status.className = 'text-[11px] text-red-600';
+      status.classList.remove('hidden');
+    }
   }
 }
