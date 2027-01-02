@@ -335,7 +335,6 @@ export async function changeQty(id, delta) {
   await update(ref(db, `products/${id}`), { quantity: newQty });
 }
 
-// Zapis produktu do archiwum
 async function archiveProductData(productObj, qtyRemoved, reason = 'deleted') {
   const { id, ...rest } = productObj;
   await push(ref(db, 'archive'), {
@@ -343,11 +342,10 @@ async function archiveProductData(productObj, qtyRemoved, reason = 'deleted') {
     quantity: Number(qtyRemoved.toFixed(2)),
     archivedDate: new Date().toISOString().split('T')[0],
     archivedAt: Date.now(),
-    reason // 'used' | 'deleted'
+    reason
   });
 }
 
-// Przycisk "Otwieram" -> wyciąga 1 sztukę i oznacza jako otwarte
 export async function openOneProduct(id) {
   const p = state.products.find(x => x.id === id);
   if (!p) return;
@@ -373,7 +371,6 @@ export async function openOneProduct(id) {
   }
 }
 
-// Przycisk "Zużyte" -> wyciąga 1 sztukę i usuwa z magazynu (przenosi do archiwum)
 export async function consumeOneProduct(id) {
   const p = state.products.find(x => x.id === id);
   if (!p) return;
@@ -391,7 +388,6 @@ export async function consumeOneProduct(id) {
   }
 }
 
-// Usunięcie całej partii -> przenosi do archiwum
 export async function deleteProduct(id) {
   const p = state.products.find(x => x.id === id);
   if (!p) return;
@@ -401,7 +397,6 @@ export async function deleteProduct(id) {
   }
 }
 
-// Przywrócenie produktu z archiwum do magazynu
 export async function restoreFromArchive(archiveId) {
   const a = state.archivedProducts.find(x => x.id === archiveId);
   if (!a) return;
@@ -413,7 +408,6 @@ export async function restoreFromArchive(archiveId) {
   await remove(ref(db, `archive/${archiveId}`));
 }
 
-// Trwałe usunięcie z archiwum
 export async function deleteFromArchive(archiveId) {
   if (confirm('Trwale usunąć tę pozycję z archiwum?')) {
     await remove(ref(db, `archive/${archiveId}`));
