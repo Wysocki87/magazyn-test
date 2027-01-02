@@ -1,7 +1,7 @@
 import { state } from './state.js';
 import { extractDateFromText } from './utils.js';
 
-let lastOcrDebug = null; // { cropBlob, previewDataUrl, rawText, timestamp }
+let lastOcrDebug = null;
 
 function ensureCropModal() {
   let modal = document.getElementById('dateCropModal');
@@ -21,7 +21,6 @@ function ensureCropModal() {
         </button>
       </div>
 
-      <!-- Kontrolki Zoom -->
       <div class="flex items-center gap-2 bg-slate-100 px-2.5 py-1.5 rounded-lg">
         <button type="button" id="dateCropZoomOut" class="w-7 h-7 bg-white border border-slate-300 rounded font-bold text-sm hover:bg-slate-50">−</button>
         <input type="range" id="dateCropZoomRange" min="1" max="4" step="0.25" value="1" class="flex-1 accent-emerald-600" />
@@ -116,13 +115,8 @@ function openDateCropper(file) {
     const hitTest = (px, py) => {
       if (!sel || sel.w < 5 || sel.h < 5) return 'new';
       const r = getHandleSize();
-      const x1 = sel.x;
-      const y1 = sel.y;
-      const x2 = sel.x + sel.w;
-      const y2 = sel.y + sel.h;
-      const mx = (x1 + x2) / 2;
-      const my = (y1 + y2) / 2;
-
+      const x1 = sel.x, y1 = sel.y, x2 = sel.x + sel.w, y2 = sel.y + sel.h;
+      const mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
       const near = (ax, ay) => Math.abs(px - ax) <= r && Math.abs(py - ay) <= r;
 
       if (near(x1, y1)) return 'nw';
@@ -133,7 +127,6 @@ function openDateCropper(file) {
       if (near(x2, my)) return 'e';
       if (near(mx, y2)) return 's';
       if (near(x1, my)) return 'w';
-
       if (px > x1 && px < x2 && py > y1 && py < y2) return 'move';
       return 'new';
     };
@@ -144,7 +137,6 @@ function openDateCropper(file) {
 
       if (sel && sel.w > 2 && sel.h > 2) {
         const { x, y, w, h } = sel;
-
         ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
         ctx.fillRect(0, 0, canvas.width, y);
         ctx.fillRect(0, y + h, canvas.width, canvas.height - (y + h));
@@ -175,11 +167,9 @@ function openDateCropper(file) {
 
     const getCanvasPos = (e) => {
       const rect = canvas.getBoundingClientRect();
-      const scaleX = canvas.width / rect.width;
-      const scaleY = canvas.height / rect.height;
       return {
-        x: Math.max(0, Math.min(canvas.width, (e.clientX - rect.left) * scaleX)),
-        y: Math.max(0, Math.min(canvas.height, (e.clientY - rect.top) * scaleY))
+        x: Math.max(0, Math.min(canvas.width, (e.clientX - rect.left) * (canvas.width / rect.width))),
+        y: Math.max(0, Math.min(canvas.height, (e.clientY - rect.top) * (canvas.height / rect.height)))
       };
     };
 
@@ -188,7 +178,6 @@ function openDateCropper(file) {
       const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
       canvas.width = Math.max(1, Math.round(img.width * scale));
       canvas.height = Math.max(1, Math.round(img.height * scale));
-
       modal.classList.remove('hidden');
 
       const availW = Math.max(220, scrollWrap.clientWidth - 12);
@@ -210,9 +199,7 @@ function openDateCropper(file) {
         const pos = getCanvasPos(e);
         dragStart = pos;
         action = hitTest(pos.x, pos.y);
-        if (action === 'new') {
-          sel = { x: pos.x, y: pos.y, w: 0, h: 0 };
-        }
+        if (action === 'new') sel = { x: pos.x, y: pos.y, w: 0, h: 0 };
         selStart = { ...sel };
         drawScene();
       };
@@ -233,34 +220,29 @@ function openDateCropper(file) {
             h: Math.abs(pos.y - dragStart.y)
           };
         } else if (action === 'move') {
-          let nx = Math.max(0, Math.min(canvas.width - selStart.w, selStart.x + dx));
-          let ny = Math.max(0, Math.min(canvas.height - selStart.h, selStart.y + dy));
-          sel = { x: nx, y: ny, w: selStart.w, h: selStart.h };
+          sel = {
+            x: Math.max(0, Math.min(canvas.width - selStart.w, selStart.x + dx)),
+            y: Math.max(0, Math.min(canvas.height - selStart.h, selStart.y + dy)),
+            w: selStart.w,
+            h: selStart.h
+          };
         } else {
-          let x1 = selStart.x;
-          let y1 = selStart.y;
-          let x2 = selStart.x + selStart.w;
-          let y2 = selStart.y + selStart.h;
-
+          let x1 = selStart.x, y1 = selStart.y, x2 = selStart.x + selStart.w, y2 = selStart.y + selStart.h;
           if (action.includes('w')) x1 = Math.max(0, Math.min(x2 - minS, selStart.x + dx));
           if (action.includes('e')) x2 = Math.min(canvas.width, Math.max(x1 + minS, selStart.x + selStart.w + dx));
           if (action.includes('n')) y1 = Math.max(0, Math.min(y2 - minS, selStart.y + dy));
           if (action.includes('s')) y2 = Math.min(canvas.height, Math.max(y1 + minS, selStart.y + selStart.h + dy));
-
           sel = { x: x1, y: y1, w: x2 - x1, h: y2 - y1 };
         }
         drawScene();
       };
 
-      const finishDraw = (e) => {
+      canvas.onpointerup = canvas.onpointercancel = (e) => {
         if (!action) return;
         action = null;
         try { canvas.releasePointerCapture(e.pointerId); } catch {}
         drawScene();
       };
-
-      canvas.onpointerup = finishDraw;
-      canvas.onpointercancel = finishDraw;
 
       scanBtn.onclick = () => {
         if (!sel || sel.w < 10 || sel.h < 10) {
@@ -272,12 +254,10 @@ function openDateCropper(file) {
         const srcY = (sel.y / canvas.height) * img.height;
         const srcW = (sel.w / canvas.width) * img.width;
         const srcH = (sel.h / canvas.height) * img.height;
-
         const outCanvas = document.createElement('canvas');
         outCanvas.width = Math.max(1, Math.round(srcW));
         outCanvas.height = Math.max(1, Math.round(srcH));
         outCanvas.getContext('2d').drawImage(img, srcX, srcY, srcW, srcH, 0, 0, outCanvas.width, outCanvas.height);
-
         outCanvas.toBlob((blob) => {
           cleanup();
           if (!blob) return reject(new Error('Błąd wycinania fragmentu obrazu.'));
@@ -285,15 +265,8 @@ function openDateCropper(file) {
         }, 'image/png');
       };
 
-      fullBtn.onclick = () => {
-        cleanup();
-        resolve(file);
-      };
-
-      cancelBtn.onclick = closeBtn.onclick = () => {
-        cleanup();
-        resolve(null);
-      };
+      fullBtn.onclick = () => { cleanup(); resolve(file); };
+      cancelBtn.onclick = closeBtn.onclick = () => { cleanup(); resolve(null); };
     };
 
     img.onerror = () => {
@@ -335,13 +308,11 @@ function preprocessDotMatrix(sourceBlob, blurPx = 1.6, thresholdFactor = 0.78, d
       for (let i = 0; i < d.length; i += 4) {
         sum += 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
       }
-      const avg = sum / (d.length / 4);
-      const threshold = avg * thresholdFactor;
+      const threshold = (sum / (d.length / 4)) * thresholdFactor;
 
       let bw = new Uint8Array(w * h);
       for (let i = 0, p = 0; i < d.length; i += 4, p++) {
-        const gray = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
-        bw[p] = gray < threshold ? 0 : 255;
+        bw[p] = (0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]) < threshold ? 0 : 255;
       }
 
       for (let pass = 0; pass < dilatePasses; pass++) {
@@ -349,11 +320,7 @@ function preprocessDotMatrix(sourceBlob, blurPx = 1.6, thresholdFactor = 0.78, d
         for (let y = 1; y < h - 1; y++) {
           for (let x = 1; x < w - 1; x++) {
             const p = y * w + x;
-            if (
-              bw[p] === 0 ||
-              bw[p - 1] === 0 || bw[p + 1] === 0 ||
-              bw[p - w] === 0 || bw[p + w] === 0
-            ) {
+            if (bw[p] === 0 || bw[p - 1] === 0 || bw[p + 1] === 0 || bw[p - w] === 0 || bw[p + w] === 0) {
               next[p] = 0;
             }
           }
@@ -413,7 +380,6 @@ export async function shareOcrDebugReport() {
   try {
     const origImg = await loadImage(cropUrl);
     const procImg = lastOcrDebug.previewDataUrl ? await loadImage(lastOcrDebug.previewDataUrl) : null;
-
     const targetW = 760;
     const origH = Math.round((origImg.height / origImg.width) * targetW);
     const procH = procImg ? Math.round((procImg.height / procImg.width) * targetW) : 0;
@@ -427,15 +393,12 @@ export async function shareOcrDebugReport() {
 
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
-
     ctx.fillStyle = '#0f172a';
     ctx.font = 'bold 20px sans-serif';
     ctx.fillText(`Raport OCR (${lastOcrDebug.timestamp})`, pad, 34);
-
     ctx.fillStyle = '#334155';
     ctx.font = '16px monospace';
-    const rawLine = (lastOcrDebug.rawText || '(pusty wynik)').slice(0, 65);
-    ctx.fillText(`Tesseract: ${rawLine}`, pad, 64);
+    ctx.fillText(`Tesseract: ${(lastOcrDebug.rawText || '(pusty wynik)').slice(0, 65)}`, pad, 64);
 
     let y = headerH;
     ctx.fillStyle = '#475569';
@@ -458,7 +421,6 @@ export async function shareOcrDebugReport() {
       if (!blob) return;
       const filename = `ocr-raport-${Date.now()}.png`;
       const file = new File([blob], filename, { type: 'image/png' });
-
       if (navigator.canShare && navigator.canShare({ files: [file] })) {
         try {
           await navigator.share({
@@ -469,7 +431,6 @@ export async function shareOcrDebugReport() {
           return;
         } catch {}
       }
-
       const dlUrl = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = dlUrl;
@@ -535,7 +496,6 @@ export async function scanExpiryDateForModal(event) {
     status.classList.remove('hidden');
 
     const { dateStr, raw, preview } = await ocrDateFromFile(croppedBlob, true);
-
     lastOcrDebug = {
       cropBlob: croppedBlob,
       previewDataUrl: preview,
