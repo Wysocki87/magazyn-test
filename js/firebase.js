@@ -94,3 +94,11 @@ export async function registerUser() {
 export async function logoutUser() {
   await signOut(auth);
 }
+
+const DEFAULT_CONFIG = {
+  apiKey: "",
+  authDomain: "magazyn-test-c5964.firebaseapp.com",
+  databaseURL: "https://magazyn-test-c5964-default-rtdb.europe-west1.firebasedatabase.app/",
+  projectId: "magazyn-test-c5964",
+  authMode: "public"
+};
