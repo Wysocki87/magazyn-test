@@ -1,102 +1,116 @@
 export function escapeHtml(str) {
-  return String(str || '').replace(/[&<>"']/g, m => ({
-    '&': '&amp;',
-    '<': '&lt;',
-    '>': '&gt;',
-    '"': '&quot;',
-    "'": '&#39;'
-  }[m]));
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
 
-export function rotateImageFile(file, degrees) {
+export function getDaysDiff(dateStr) {
+  if (!dateStr) return null;
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const target = new Date(dateStr + 'T00:00:00');
+  if (isNaN(target.getTime())) return null;
+  return Math.round((target - today) / (1000 * 60 * 60 * 24));
+}
+
+export function formatExpiryBadge(dateStr) {
+  const diff = getDaysDiff(dateStr);
+  if (diff === null) return '';
+  if (diff < 0) {
+    return `<span class="text-[11px] font-bold bg-red-100 text-red-700 px-1.5 py-0.5 rounded">Po terminie (${Math.abs(diff)} dni)</span>`;
+  }
+  if (diff === 0) {
+    return `<span class="text-[11px] font-bold bg-red-100 text-red-700 px-1.5 py-0.5 rounded">Dziś!</span>`;
+  }
+  if (diff <= 7) {
+    return `<span class="text-[11px] font-bold bg-orange-100 text-orange-800 px-1.5 py-0.5 rounded">Za ${diff} dni</span>`;
+  }
+  return `<span class="text-[11px] bg-emerald-50 text-emerald-700 px-1.5 py-0.5 rounded font-medium">${diff} dni</span>`;
+}
+
+export function rotateImageFile(file, angleDeg) {
   return new Promise((resolve, reject) => {
     const img = new Image();
+    const url = URL.createObjectURL(file);
     img.onload = () => {
       const canvas = document.createElement('canvas');
       const ctx = canvas.getContext('2d');
-      if (degrees === 90 || degrees === 270) {
-        canvas.width = img.height;
-        canvas.height = img.width;
-      } else {
-        canvas.width = img.width;
-        canvas.height = img.height;
-      }
+      const rad = (angleDeg * Math.PI) / 180;
+      const swap = angleDeg === 90 || angleDeg === 270;
+      canvas.width = swap ? img.height : img.width;
+      canvas.height = swap ? img.width : img.height;
       ctx.translate(canvas.width / 2, canvas.height / 2);
-      ctx.rotate((degrees * Math.PI) / 180);
+      ctx.rotate(rad);
       ctx.drawImage(img, -img.width / 2, -img.height / 2);
-      canvas.toBlob((blob) => {
-        if (!blob) return reject(new Error("Błąd konwersji obrazu"));
-        resolve(new File([blob], file.name, { type: "image/jpeg" }));
-      }, "image/jpeg", 0.92);
+      URL.revokeObjectURL(url);
+      canvas.toBlob(blob => {
+        if (!blob) return reject(new Error('Rotate error'));
+        resolve(new File([blob], 'rotated.jpg', { type: 'image/jpeg' }));
+      }, 'image/jpeg', 0.92);
     };
-    img.onerror = reject;
-    img.src = URL.createObjectURL(file);
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error('Image load error'));
+    };
+    img.src = url;
   });
 }
 
-export function mapCategoryFromOff(rawCategories, productName, categories = []) {
-  const text = `${rawCategories || ''} ${productName || ''}`.toLowerCase();
+export function mapCategoryFromOff(tagsStr, nameStr, categoriesList) {
+  const text = `${tagsStr || ''} ${nameStr || ''}`.toLowerCase();
   const rules = [
-    { cat: 'Konserwy', keywords: ['konserw', 'canned', 'puszk', 'tinned', 'marynowan', 'zalewi'] },
-    { cat: 'Nabiał', keywords: ['mleko', 'milk', 'ser ', 'cheese', 'jogurt', 'yogurt', 'kefir', 'śmietan', 'masło', 'butter', 'dairy', 'nabiał'] },
-    { cat: 'Mięso', keywords: ['mięso', 'meat', 'kurczak', 'wołow', 'wieprz', 'szynka', 'kiełbas', 'drób', 'indyk', 'ryba', 'tuńczyk'] },
-    { cat: 'Napoje', keywords: ['sok', 'juice', 'napój', 'beverage', 'drink', 'woda', 'water', 'cola', 'herbata', 'kawa', 'tea', 'coffee'] },
-    { cat: 'Sypkie', keywords: ['makaron', 'pasta', 'ryż', 'rice', 'kasza', 'mąka', 'flour', 'cukier', 'sugar', 'płatki', 'cereal'] },
-    { cat: 'Pieczywo', keywords: ['chleb', 'bread', 'bułk', 'pieczywo', 'bakery', 'tost'] },
-    { cat: 'Warzywa', keywords: ['warzyw', 'vegetable', 'groszek', 'kukurydz', 'fasol', 'pomidor', 'ogórek', 'marchew'] },
-    { cat: 'Owoce', keywords: ['owoc', 'fruit', 'jabłk', 'banan', 'pomarańcz', 'truskaw'] },
-    { cat: 'Kosmetyki', keywords: ['szampon', 'krem', 'żel pod', 'dezodorant', 'pasta do', 'kosmet', 'beauty', 'perfum'] },
-    { cat: 'Dla zwierząt', keywords: ['karma', 'pies', 'kot', 'pet', 'dog', 'cat'] },
-    { cat: 'Chemia', keywords: ['chemia', 'detergent', 'płyn do', 'proszek do', 'mydło', 'soap', 'clean'] }
+    { cat: 'Nabiał', keys: ['milk', 'mleko', 'jogurt', 'ser', 'cheese', 'twaróg', 'masło', 'butter', 'śmietana', 'kefir', 'dairy'] },
+    { cat: 'Warzywa/Owoce', keys: ['pomidor', 'jabłk', 'banan', 'marchew', 'ziemniak', 'cebula', 'ogórek', 'fruit', 'vegetable', 'warzyw', 'owoc'] },
+    { cat: 'Pieczywo', keys: ['chleb', 'bułk', 'bread', 'bagietk', 'tost', 'pieczyw'] },
+    { cat: 'Sypkie/Makarony', keys: ['makaron', 'pasta', 'ryż', 'rice', 'kasza', 'mąka', 'flour', 'płatki', 'cukier', 'sugar'] },
+    { cat: 'Konserwy/Słoiki', keys: ['groszek', 'kukurydz', 'fasol', 'konserw', 'słoik', 'dżem', 'jam', 'passat', 'tuńczyk'] },
+    { cat: 'Napoje', keys: ['woda', 'water', 'sok', 'juice', 'napój', 'cola', 'kawa', 'coffee', 'herbata', 'tea'] },
+    { cat: 'Słodycze', keys: ['czekolad', 'chocolate', 'ciastk', 'baton', 'żelki', 'cukierek', 'sweet'] },
+    { cat: 'Mięso/Ryby', keys: ['kurczak', 'szynk', 'kiełbas', 'mięso', 'meat', 'ryba', 'fish', 'łosoś', 'indyk'] },
+    { cat: 'Przyprawy/Sos', keys: ['sól', 'pieprz', 'przypraw', 'sos', 'ketchup', 'majonez', 'musztard', 'olej', 'oliwa'] },
+    { cat: 'Mrożonki', keys: ['mrożon', 'frozen', 'lody', 'ice cream', 'frytki'] },
+    { cat: 'Chemia/Inne', keys: ['proszek', 'płyn', 'mydło', 'szampon', 'papier', 'pasta do zębów', 'chemia'] }
   ];
 
-  for (const c of categories) {
-    if (text.includes(c.name.toLowerCase())) return c.name;
-  }
   for (const r of rules) {
-    if (r.keywords.some(kw => text.includes(kw))) {
-      const exists = categories.find(c => c.name.toLowerCase() === r.cat.toLowerCase());
-      return exists ? exists.name : r.cat;
+    if (r.keys.some(k => text.includes(k))) {
+      const found = (categoriesList || []).find(c => c.name.toLowerCase() === r.cat.toLowerCase());
+      if (found) return found.name;
     }
   }
   return '';
 }
 
 export function extractDateFromText(text) {
-  if (!text) return '';
-  const normalized = text
-    .replace(/[OoQq]/g, '0')
-    .replace(/[Il|]/g, '1')
-    .replace(/[Ss]/g, '5')
-    .replace(/[Bb]/g, '8')
-    .replace(/[Zz]/g, '2')
-    .replace(/,/g, '.')
-    .replace(/\s+/g, ' ');
+  if (!text) return null;
+  const clean = text.replace(/[,;:]/g, '.').replace(/\s+/g, ' ').trim();
 
-  const isValidDate = (d, m, y) => {
-    const dn = Number(d), mn = Number(m), yn = Number(y);
-    return yn >= 2020 && yn <= 2045 && mn >= 1 && mn <= 12 && dn >= 1 && dn <= 31;
-  };
-
-  let m = normalized.match(/(20\d{2})\s*[.\-\/]\s*(\d{1,2})\s*[.\-\/]\s*(\d{1,2})/);
-  if (m && isValidDate(m[3], m[2], m[1])) {
-    return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
-  }
-
-  m = normalized.match(/(\d{1,2})\s*[.\-\/ ]\s*(\d{1,2})\s*[.\-\/ ]\s*(20\d{2}|\d{2})/);
+  let m = clean.match(/\b(20\d{2})[./\- ](\d{1,2})[./\- ](\d{1,2})\b/);
   if (m) {
-    const y = m[3].length === 2 ? `20${m[3]}` : m[3];
-    if (isValidDate(m[1], m[2], y)) {
-      return `${y}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
+    const y = Number(m[1]), mo = Number(m[2]), d = Number(m[3]);
+    if (mo >= 1 && mo <= 12 && d >= 1 && d <= 31) {
+      return `${y}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
     }
   }
 
-  m = normalized.match(/(\d{1,2})\s*[.\-\/ ]\s*(20\d{2})/);
-  if (m && isValidDate(1, m[1], m[2])) {
-    const mo = Number(m[1]), y = Number(m[2]);
-    const lastDay = new Date(y, mo, 0).getDate();
-    return `${y}-${String(mo).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`;
+  m = clean.match(/\b(\d{1,2})[./\- ](\d{1,2})[./\- ](20\d{2})\b/);
+  if (m) {
+    const d = Number(m[1]), mo = Number(m[2]), y = Number(m[3]);
+    if (mo >= 1 && mo <= 12 && d >= 1 && d <= 31) {
+      return `${y}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    }
   }
 
-  return '';
+  m = clean.match(/\b(\d{1,2})[./\- ](\d{1,2})[./\- ](\d{2})\b/);
+  if (m) {
+    const d = Number(m[1]), mo = Number(m[2]), y = 2000 + Number(m[3]);
+    if (mo >= 1 && mo <= 12 && d >= 1 && d <= 31 && y >= 2024 && y <= 2045) {
+      return `${y}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    }
+  }
+
+  return null;
 }
