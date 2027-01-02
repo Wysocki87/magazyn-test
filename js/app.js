@@ -128,6 +128,9 @@ document.getElementById('productForm').addEventListener('submit', async (e) => {
   const id = document.getElementById('editId').value;
   const nameVal = document.getElementById('name').value.trim();
   const existing = id ? state.products.find(x => x.id === id) : null;
+  const isOpened = Boolean(document.getElementById('opened')?.checked);
+  const todayStr = new Date().toISOString().split('T')[0];
+
   const data = {
     barcode: document.getElementById('barcode').value.trim(),
     name: nameVal,
@@ -138,9 +141,11 @@ document.getElementById('productForm').addEventListener('submit', async (e) => {
     unit: document.getElementById('unit').value,
     minStock: Number(document.getElementById('minStock').value),
     expiryDate: document.getElementById('expiryDate').value,
-    addedDate: document.getElementById('addedDate').value || new Date().toISOString().split('T')[0],
-    opened: existing ? Boolean(existing.opened) : false,
-    openedDate: existing ? (existing.openedDate || '') : ''
+    addedDate: document.getElementById('addedDate').value || todayStr,
+    opened: isOpened,
+    openedDate: isOpened
+      ? (existing && existing.opened && existing.openedDate ? existing.openedDate : todayStr)
+      : ''
   };
   if (id) await set(ref(db, `products/${id}`), data);
   else await push(ref(db, 'products'), data);
