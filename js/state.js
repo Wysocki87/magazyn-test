@@ -1,33 +1,33 @@
 export const DEFAULT_LOCATIONS = [
+  "Szafka kuchnia",
+  "Szafka góra",
+  "Szafka przedpokój",
+  "Balkon",
   "Lodówka",
-  "Szafa w przedpokoju",
-  "Składzik",
-  "Szafka przy lodówce",
-  "Szafka nad zlewem",
   "Zamrażarka"
 ];
 
 export const DEFAULT_CATEGORIES = [
   "Nabiał",
-  "Mięso",
-  "Warzywa",
-  "Owoce",
+  "Warzywa/Owoce",
   "Pieczywo",
-  "Sypkie",
-  "Konserwy",
+  "Sypkie/Makarony",
+  "Konserwy/Słoiki",
   "Napoje",
-  "Chemia",
-  "Kosmetyki",
-  "Dla zwierząt"
+  "Słodycze",
+  "Mięso/Ryby",
+  "Przyprawy/Sos",
+  "Mrożonki",
+  "Chemia/Inne"
 ];
 
 export const state = {
   products: [],
+  archivedProducts: [],
   locations: [],
   categories: [],
   currentTab: 'inventory',
   expandedGroups: new Set(),
-  selectedLocations: new Set(),
-  lastShoppingGroups: [],
+  selectedLocationFilters: new Set(),
   parsedReceiptItems: []
 };
