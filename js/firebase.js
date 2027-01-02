@@ -1,4 +1,4 @@
-import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import {
   getDatabase,
   ref,
@@ -8,7 +8,7 @@ import {
   update,
   remove,
   get
-} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-database.js";
+} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
 import {
   getAuth,
   onAuthStateChanged,
@@ -16,77 +16,81 @@ import {
   createUserWithEmailAndPassword,
   signInAnonymously,
   signOut
-} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
+} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 
-const DEFAULT_CFG = {
+const STORAGE_KEY = 'domowy_magazyn_firebase_cfg';
+
+const DEFAULT_CONFIG = {
   apiKey: "",
   authDomain: "",
-  databaseURL: "https://twoj-projekt-default-rtdb.europe-west1.firebasedatabase.app",
+  databaseURL: "",
   projectId: "",
   authMode: "public"
 };
 
-function loadActiveConfig() {
-  try {
-    const raw = localStorage.getItem("pantry_firebase_cfg");
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      return { ...DEFAULT_CFG, ...parsed };
-    }
-  } catch (e) {
-    console.warn("Błąd odczytu konfiguracji Firebase z localStorage:", e);
-  }
-  return DEFAULT_CFG;
+let savedCfg = {};
+try {
+  savedCfg = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
+} catch {}
+
+export const activeCfg = {
+  ...DEFAULT_CONFIG,
+  ...savedCfg
+};
+
+if (!activeCfg.databaseURL) {
+  window.location.href = 'dbconfig.html';
 }
 
-export const activeCfg = loadActiveConfig();
+const app = initializeApp({
+  apiKey: activeCfg.apiKey || "dummy-key",
+  authDomain: activeCfg.authDomain || "localhost",
+  databaseURL: activeCfg.databaseURL,
+  projectId: activeCfg.projectId || "default"
+});
 
-const app = initializeApp(activeCfg);
 export const db = getDatabase(app);
 export const auth = getAuth(app);
 
-// Eksport funkcji bazy danych (w tym remove)
-export { ref, onValue, push, set, update, remove, get };
+export {
+  ref,
+  onValue,
+  push,
+  set,
+  update,
+  remove,
+  get,
+  onAuthStateChanged,
+  signInWithEmailAndPassword,
+  signInAnonymously
+};
 
-// Eksport funkcji uwierzytelniania
-export { onAuthStateChanged, signInWithEmailAndPassword, signInAnonymously };
-
-export async function initDictionary(dictName, defaults = []) {
-  const dictRef = ref(db, dictName);
+export async function initDictionary(path, defaults) {
+  const dictRef = ref(db, path);
   const snap = await get(dictRef);
   if (!snap.exists()) {
-    for (const item of defaults) {
-      await push(dictRef, { name: item });
-    }
+    await Promise.all(defaults.map(name => push(dictRef, { name })));
   }
 }
 
 export async function registerUser() {
-  const email = document.getElementById("authEmail")?.value.trim();
-  const pass = document.getElementById("authPassword")?.value;
-  const errEl = document.getElementById("authError");
+  const email = document.getElementById('authEmail').value.trim();
+  const pass = document.getElementById('authPassword').value;
+  const errEl = document.getElementById('authError');
+  errEl.classList.add('hidden');
   if (!email || !pass) {
-    if (errEl) {
-      errEl.textContent = "Podaj e-mail i hasło.";
-      errEl.classList.remove("hidden");
-    }
+    errEl.textContent = "Podaj e-mail i hasło (min. 6 znaków).";
+    errEl.classList.remove('hidden');
     return;
   }
-  if (errEl) errEl.classList.add("hidden");
   try {
     await createUserWithEmailAndPassword(auth, email, pass);
   } catch (err) {
-    if (errEl) {
-      errEl.textContent = "Błąd rejestracji: " + err.message;
-      errEl.classList.remove("hidden");
-    }
+    errEl.textContent = "Błąd rejestracji: " + err.message;
+    errEl.classList.remove('hidden');
   }
 }
 
 export async function logoutUser() {
-  try {
-    await signOut(auth);
-  } catch (err) {
-    console.error("Błąd wylogowania:", err);
-  }
+  await signOut(auth);
 }
