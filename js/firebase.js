@@ -1,70 +1,92 @@
-import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
 import {
-  getDatabase, ref, get, onValue, push, set, update, remove, runTransaction
-} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
+  getDatabase,
+  ref,
+  onValue,
+  push,
+  set,
+  update,
+  remove,
+  get
+} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-database.js";
 import {
-  getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signInAnonymously, signOut
-} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+  getAuth,
+  onAuthStateChanged,
+  signInWithEmailAndPassword,
+  createUserWithEmailAndPassword,
+  signInAnonymously,
+  signOut
+} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
 
 const DEFAULT_CFG = {
-  databaseURL: "https://lista-9c0c4-default-rtdb.europe-west1.firebasedatabase.app/",
-  authMode: "public",
-  apiKey: ""
+  apiKey: "",
+  authDomain: "",
+  databaseURL: "https://twoj-projekt-default-rtdb.europe-west1.firebasedatabase.app",
+  projectId: "",
+  authMode: "public"
 };
 
-export function loadFirebaseCfg() {
+function loadActiveConfig() {
   try {
-    const saved = JSON.parse(localStorage.getItem('magazyn_firebase_cfg') || 'null');
-    if (saved && saved.databaseURL) return { ...DEFAULT_CFG, ...saved };
-  } catch {}
-  return { ...DEFAULT_CFG };
+    const raw = localStorage.getItem("pantry_firebase_cfg");
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      return { ...DEFAULT_CFG, ...parsed };
+    }
+  } catch (e) {
+    console.warn("Błąd odczytu konfiguracji Firebase z localStorage:", e);
+  }
+  return DEFAULT_CFG;
 }
 
-export const activeCfg = loadFirebaseCfg();
+export const activeCfg = loadActiveConfig();
 
-const firebaseAppConfig = { databaseURL: activeCfg.databaseURL };
-if (activeCfg.apiKey) firebaseAppConfig.apiKey = activeCfg.apiKey;
-
-export const app = initializeApp(firebaseAppConfig);
+const app = initializeApp(activeCfg);
 export const db = getDatabase(app);
-export const auth = activeCfg.authMode !== 'public' ? getAuth(app) : null;
+export const auth = getAuth(app);
 
-export async function initDictionary(node, defaults) {
-  const nodeRef = ref(db, node);
-  try {
-    const snap = await get(nodeRef);
-    if (!snap.exists()) {
-      for (const name of defaults) await push(nodeRef, { name });
+// Eksport funkcji bazy danych (w tym remove)
+export { ref, onValue, push, set, update, remove, get };
+
+// Eksport funkcji uwierzytelniania
+export { onAuthStateChanged, signInWithEmailAndPassword, signInAnonymously };
+
+export async function initDictionary(dictName, defaults = []) {
+  const dictRef = ref(db, dictName);
+  const snap = await get(dictRef);
+  if (!snap.exists()) {
+    for (const item of defaults) {
+      await push(dictRef, { name: item });
     }
-  } catch (err) {
-    console.error(`Błąd inicjalizacji ${node}:`, err);
   }
 }
 
 export async function registerUser() {
-  const email = document.getElementById('authEmail').value.trim();
-  const pass = document.getElementById('authPassword').value;
-  const errEl = document.getElementById('authError');
-  errEl.classList.add('hidden');
+  const email = document.getElementById("authEmail")?.value.trim();
+  const pass = document.getElementById("authPassword")?.value;
+  const errEl = document.getElementById("authError");
   if (!email || !pass) {
-    errEl.textContent = "Podaj e-mail i hasło.";
-    errEl.classList.remove('hidden');
+    if (errEl) {
+      errEl.textContent = "Podaj e-mail i hasło.";
+      errEl.classList.remove("hidden");
+    }
     return;
   }
+  if (errEl) errEl.classList.add("hidden");
   try {
     await createUserWithEmailAndPassword(auth, email, pass);
   } catch (err) {
-    errEl.textContent = "Błąd rejestracji: " + err.message;
-    errEl.classList.remove('hidden');
+    if (errEl) {
+      errEl.textContent = "Błąd rejestracji: " + err.message;
+      errEl.classList.remove("hidden");
+    }
   }
 }
 
 export async function logoutUser() {
-  if (auth) await signOut(auth);
-  location.reload();
+  try {
+    await signOut(auth);
+  } catch (err) {
+    console.error("Błąd wylogowania:", err);
+  }
 }
-
-export {
-  ref, get, onValue, push, set, update, remove, runTransaction,
-  onAuthStateChanged, signInWithEmailAndPassword, signInAnonymously
-};
