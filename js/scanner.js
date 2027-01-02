@@ -3,108 +3,73 @@ import { rotateImageFile, mapCategoryFromOff } from './utils.js';
 
 let videoStream = null;
 
-function findLocalProductByBarcode(code) {
-  if (!code) return null;
-  const clean = code.trim();
-  const matches = state.products.filter(p => (p.barcode || '').trim() === clean);
-  if (matches.length === 0) return null;
-  matches.sort((a, b) => (b.addedDate || '').localeCompare(a.addedDate || ''));
-  return matches[0];
-}
-
-function applyProductDataToModal(p, sourceLabel) {
-  document.getElementById('name').value = p.name || '';
-  if (p.variant !== undefined) document.getElementById('variant').value = p.variant || '';
-  if (p.category) document.getElementById('category').value = p.category;
-  if (p.location) document.getElementById('location').value = p.location;
-  if (p.unit) document.getElementById('unit').value = p.unit;
-  if (p.minStock !== undefined) document.getElementById('minStock').value = p.minStock;
-  document.getElementById('offStatus').textContent = sourceLabel;
-}
-
 export async function lookupOpenFoodFacts() {
   const code = document.getElementById('barcode').value.trim();
   const status = document.getElementById('offStatus');
-  if (!code) return;
-
-  status.textContent = 'Szukam w Twoim magazynie...';
-  const localHit = findLocalProductByBarcode(code);
-  if (localHit) {
-    applyProductDataToModal(localHit, `Znaleziono w Twoim magazynie: ${localHit.name}`);
+  if (!code) {
+    status.textContent = 'Wpisz lub zeskanuj kod kreskowy.';
     return;
   }
 
-  status.textContent = 'Brak w magazynie. Szukam w bazach Open Food Facts...';
-  try {
-    const res = await fetch(`https://world.openfoodfacts.org/api/v0/product/${code}.json`);
-    const data = await res.json();
-    if (data.status === 1 && data.product) {
-      const p = data.product;
-      const name = p.product_name_pl || p.product_name || '';
-      document.getElementById('name').value = name;
-      document.getElementById('category').value = mapCategoryFromOff(p.categories || '', name, state.categories);
-      status.textContent = 'Znaleziono w Open Food Facts!';
-      return;
-    }
-
-    const res2 = await fetch(`https://world.openproductsfacts.org/api/v0/product/${code}.json`);
-    const data2 = await res2.json();
-    if (data2.status === 1 && data2.product) {
-      const p = data2.product;
-      document.getElementById('name').value = p.product_name_pl || p.product_name || '';
-      status.textContent = 'Znaleziono w Open Products Facts!';
-      return;
-    }
-
-    status.textContent = 'Nie znaleziono produktu. Wpisz nazwę ręcznie (kolejny raz podpowie z magazynu).';
-  } catch {
-    status.textContent = 'Błąd połączenia z bazą zewnętrzną.';
+  const localMatch = state.products.find(p => (p.barcode || '').trim() === code);
+  if (localMatch) {
+    if (!document.getElementById('name').value) document.getElementById('name').value = localMatch.name || '';
+    if (!document.getElementById('variant').value) document.getElementById('variant').value = localMatch.variant || '';
+    if (localMatch.category) document.getElementById('category').value = localMatch.category;
+    if (localMatch.location) document.getElementById('location').value = localMatch.location;
+    if (localMatch.unit) document.getElementById('unit').value = localMatch.unit;
+    status.textContent = 'Znaleziono w Twoim magazynie!';
+    status.className = 'text-xs text-emerald-700 mt-1 font-medium';
+    return;
   }
-}
 
-export async function scanBarcodeFromFile(event) {
-  const file = event.target.files?.[0];
-  const status = document.getElementById('offStatus');
-  if (!file) return;
+  status.textContent = 'Szukam w bazach Open Facts...';
+  status.className = 'text-xs text-slate-500 mt-1';
 
-  stopScanner();
-  status.textContent = 'Odczytuję kod ze zdjęcia...';
+  const endpoints = [
+    `https://world.openfoodfacts.org/api/v0/product/${code}.json`,
+    `https://world.openbeautyfacts.org/api/v0/product/${code}.json`,
+    `https://world.openpetfoodfacts.org/api/v0/product/${code}.json`,
+    `https://world.openproductsfacts.org/api/v0/product/${code}.json`
+  ];
 
-  const angles = [0, 180, 90, 270];
-  let foundCode = null;
-  for (const angle of angles) {
+  for (const url of endpoints) {
     try {
-      const testFile = angle === 0 ? file : await rotateImageFile(file, angle);
-      const fileScanner = new Html5Qrcode('fileReaderTemp');
-      const decodedText = await fileScanner.scanFile(testFile, false);
-      fileScanner.clear();
-      if (decodedText) {
-        foundCode = decodedText;
-        break;
+      const res = await fetch(url);
+      const data = await res.json();
+      if (data && data.status === 1 && data.product) {
+        const p = data.product;
+        const pName = p.product_name_pl || p.product_name || '';
+        const pQty = p.quantity || '';
+        if (pName && !document.getElementById('name').value) {
+          document.getElementById('name').value = pName;
+        }
+        if (pQty && !document.getElementById('variant').value) {
+          document.getElementById('variant').value = pQty;
+        }
+        const mappedCat = mapCategoryFromOff(p.categories || '', pName, state.categories);
+        if (mappedCat) document.getElementById('category').value = mappedCat;
+
+        status.textContent = `Znaleziono: ${pName || code}`;
+        status.className = 'text-xs text-emerald-700 mt-1 font-medium';
+        return;
       }
     } catch {}
   }
 
-  if (foundCode) {
-    document.getElementById('barcode').value = foundCode;
-    status.textContent = `Odczytano kod: ${foundCode}`;
-    lookupOpenFoodFacts();
-  } else {
-    status.textContent = 'Nie wykryto kodu na zdjęciu.';
-  }
-  event.target.value = '';
+  status.textContent = 'Nie znaleziono produktu w bazach. Wpisz dane ręcznie.';
+  status.className = 'text-xs text-amber-700 mt-1';
 }
 
 export async function startScanner() {
-  const status = document.getElementById('offStatus');
-  const container = document.getElementById('scannerContainer');
-  const reader = document.getElementById('reader');
-
   stopScanner();
+  const wrap = document.getElementById('scannerContainer');
+  const reader = document.getElementById('reader');
+  const status = document.getElementById('offStatus');
 
   try {
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      status.textContent = 'Twoja przeglądarka nie obsługuje podglądu kamery (wymagane HTTPS).';
+      status.textContent = 'Brak obsługi kamery w przeglądarce (wymagane HTTPS).';
       return;
     }
 
@@ -121,30 +86,25 @@ export async function startScanner() {
     const video = document.createElement('video');
     video.id = 'barcodeVideoPreview';
     video.srcObject = videoStream;
-    video.setAttribute('playsinline', 'true'); // wymagane na iOS Safari
+    video.setAttribute('playsinline', 'true');
     video.muted = true;
-    video.className = 'w-full h-56 sm:h-64 object-cover bg-black rounded-lg';
+    video.className = 'w-full h-56 object-cover bg-black rounded-lg';
     reader.appendChild(video);
 
-    container.classList.remove('hidden');
+    wrap.classList.remove('hidden');
     await video.play();
-    status.textContent = 'Wyceluj w kod kreskowy i naciśnij „Zrób zdjęcie (migawka)”.';
   } catch (err) {
     stopScanner();
     status.textContent = 'Brak dostępu do kamery: ' + err.message;
   }
 }
 
-export async function captureBarcodeSnapshot() {
+export function captureBarcodeSnapshot() {
   const video = document.getElementById('barcodeVideoPreview');
   const status = document.getElementById('offStatus');
-  if (!video || !video.videoWidth) {
-    status.textContent = 'Kamera nie jest jeszcze gotowa.';
-    return;
-  }
+  if (!video || !video.videoWidth) return;
 
   status.textContent = 'Analizuję zrobioną klatkę...';
-
   const canvas = document.createElement('canvas');
   canvas.width = video.videoWidth;
   canvas.height = video.videoHeight;
@@ -175,11 +135,10 @@ export async function captureBarcodeSnapshot() {
 
     if (foundCode) {
       document.getElementById('barcode').value = foundCode;
-      status.textContent = `Odczytano kod: ${foundCode}`;
       stopScanner();
       lookupOpenFoodFacts();
     } else {
-      status.textContent = 'Nie rozpoznano kodu na klatce. Ustaw kod bliżej/ostrzej i kliknij migawkę ponownie.';
+      status.textContent = 'Nie rozpoznano kodu. Ustaw bliżej/ostrzej i zrób zdjęcie ponownie.';
     }
   }, 'image/jpeg', 0.92);
 }
@@ -191,6 +150,38 @@ export function stopScanner() {
   }
   const reader = document.getElementById('reader');
   if (reader) reader.innerHTML = '';
-  const container = document.getElementById('scannerContainer');
-  if (container) container.classList.add('hidden');
+  const wrap = document.getElementById('scannerContainer');
+  if (wrap) wrap.classList.add('hidden');
+}
+
+export async function scanBarcodeFromFile(event) {
+  const file = event.target.files?.[0];
+  const status = document.getElementById('offStatus');
+  if (!file) return;
+
+  stopScanner();
+  status.textContent = 'Odczytuję kod ze zdjęcia...';
+  const angles = [0, 180, 90, 270];
+  let foundCode = null;
+
+  for (const angle of angles) {
+    try {
+      const testFile = angle === 0 ? file : await rotateImageFile(file, angle);
+      const fileScanner = new Html5Qrcode('fileReaderTemp');
+      const decodedText = await fileScanner.scanFile(testFile, false);
+      fileScanner.clear();
+      if (decodedText) {
+        foundCode = decodedText;
+        break;
+      }
+    } catch {}
+  }
+
+  if (foundCode) {
+    document.getElementById('barcode').value = foundCode;
+    lookupOpenFoodFacts();
+  } else {
+    status.textContent = 'Nie znaleziono kodu kreskowego na zdjęciu.';
+  }
+  event.target.value = '';
 }
