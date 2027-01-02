@@ -53,6 +53,7 @@ function addOrMergeReceiptItem(map, result, rawName, qty, unit) {
       location: document.getElementById('receiptDefaultLocation').value || '',
       expiryDate: '',
       barcode: '',
+      opened: false,
       scanNote: ''
     };
     map.set(key, itemObj);
@@ -404,6 +405,12 @@ export function renderReceiptItems() {
         <select onchange="state.parsedReceiptItems[${idx}].unit = this.value" class="p-1 border rounded-lg bg-white">
           ${['szt', 'kg', 'g', 'l', 'op'].map(u => `<option value="${u}" ${item.unit === u ? 'selected' : ''}>${u}</option>`).join('')}
         </select>
+        <label class="flex items-center gap-1 bg-amber-50 border border-amber-200 px-2 py-1 rounded-lg cursor-pointer shrink-0 select-none">
+          <input type="checkbox" ${item.opened ? 'checked' : ''}
+            onchange="state.parsedReceiptItems[${idx}].opened = this.checked"
+            class="w-3.5 h-3.5 accent-amber-600" />
+          <span class="text-[11px] font-semibold text-amber-900">Otwarte</span>
+        </label>
         <div class="flex-1 min-w-[140px] flex gap-1">
           <input type="date" value="${escapeHtml(item.expiryDate || '')}"
             onchange="state.parsedReceiptItems[${idx}].expiryDate = this.value"
@@ -454,6 +461,7 @@ export function addEmptyReceiptItem() {
     location: document.getElementById('receiptDefaultLocation').value || '',
     expiryDate: '',
     barcode: '',
+    opened: false,
     scanNote: ''
   });
   renderReceiptItems();
@@ -475,7 +483,9 @@ export async function saveReceiptItemsToFirebase() {
     unit: item.unit || 'szt',
     minStock: 1,
     expiryDate: item.expiryDate || '',
-    addedDate: todayStr
+    addedDate: todayStr,
+    opened: Boolean(item.opened),
+    openedDate: item.opened ? todayStr : ''
   })));
 
   cancelAndClearReceipt();
