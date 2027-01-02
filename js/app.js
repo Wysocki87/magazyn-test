@@ -28,7 +28,8 @@ import {
   onVariantInput, pickVariantSuggestion, hideVariantSuggestions,
   toggleLocationFilter, clearLocationFilters, renderLocationFilters,
   switchTab, toggleGroup, copyShoppingList, shareShoppingList,
-  adjustModalQty, changeQty, deleteProduct,
+  adjustModalQty, changeQty, openOneProduct, consumeOneProduct,
+  deleteProduct, restoreFromArchive, deleteFromArchive,
   openModal, closeModal, editProduct, duplicateProduct, render
 } from './ui.js';
 
@@ -53,7 +54,8 @@ Object.assign(window, {
   onVariantInput, pickVariantSuggestion, hideVariantSuggestions,
   toggleLocationFilter, clearLocationFilters,
   switchTab, toggleGroup, copyShoppingList, shareShoppingList,
-  adjustModalQty, changeQty, deleteProduct,
+  adjustModalQty, changeQty, openOneProduct, consumeOneProduct,
+  deleteProduct, restoreFromArchive, deleteFromArchive,
   openModal, closeModal, editProduct, duplicateProduct, render
 });
 
@@ -75,6 +77,12 @@ function startDataListeners() {
   }, (error) => {
     document.getElementById('productList').innerHTML =
       `<div class="bg-red-50 text-red-700 p-4 rounded-lg text-sm">Błąd połączenia z Firebase: ${error.message}</div>`;
+  });
+
+  onValue(ref(db, 'archive'), (snapshot) => {
+    const data = snapshot.val() || {};
+    state.archivedProducts = Object.entries(data).map(([id, val]) => ({ id, ...val }));
+    render();
   });
 
   onValue(ref(db, 'locations'), (snapshot) => {
@@ -119,6 +127,7 @@ document.getElementById('productForm').addEventListener('submit', async (e) => {
   e.preventDefault();
   const id = document.getElementById('editId').value;
   const nameVal = document.getElementById('name').value.trim();
+  const existing = id ? state.products.find(x => x.id === id) : null;
   const data = {
     barcode: document.getElementById('barcode').value.trim(),
     name: nameVal,
@@ -129,7 +138,9 @@ document.getElementById('productForm').addEventListener('submit', async (e) => {
     unit: document.getElementById('unit').value,
     minStock: Number(document.getElementById('minStock').value),
     expiryDate: document.getElementById('expiryDate').value,
-    addedDate: document.getElementById('addedDate').value || new Date().toISOString().split('T')[0]
+    addedDate: document.getElementById('addedDate').value || new Date().toISOString().split('T')[0],
+    opened: existing ? Boolean(existing.opened) : false,
+    openedDate: existing ? (existing.openedDate || '') : ''
   };
   if (id) await set(ref(db, `products/${id}`), data);
   else await push(ref(db, 'products'), data);
