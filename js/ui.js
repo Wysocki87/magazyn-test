@@ -1,53 +1,79 @@
 import { state } from './state.js';
-import { db, ref, remove, runTransaction } from './firebase.js';
-import { escapeHtml } from './utils.js';
+import { db, ref, push, set, update, remove } from './firebase.js';
+import { escapeHtml, getDaysDiff, formatExpiryBadge } from './utils.js';
 import { renderDictSelects } from './settings.js';
 import { stopScanner } from './scanner.js';
 
 export function onSearchInput() {
   const input = document.getElementById('searchInput');
-  const q = input.value.trim().toLowerCase();
-  document.getElementById('clearSearchBtn').classList.toggle('hidden', q.length === 0);
+  const query = input.value.trim().toLowerCase();
+  document.getElementById('clearSearchBtn').classList.toggle('hidden', input.value.length === 0);
+  renderSuggestions(query);
   render();
+}
 
+function renderSuggestions(query) {
   const box = document.getElementById('searchSuggestions');
-  if (q.length === 0) {
-    box.classList.add('hidden');
-    return;
-  }
+  const source = state.currentTab === 'archive' ? state.archivedProducts : state.products;
+  const uniqueMap = new Map();
 
-  const suggestions = new Map();
-  for (const p of state.products) {
+  for (const p of source) {
     const name = (p.name || '').trim();
-    if (name && name.toLowerCase().includes(q)) suggestions.set(`name:${name.toLowerCase()}`, { label: name, type: 'Produkt', value: name });
-    if (p.variant && p.variant.toLowerCase().includes(q)) suggestions.set(`var:${p.variant.toLowerCase()}`, { label: p.variant, type: 'Wariant', value: p.variant });
-    if (p.location && p.location.toLowerCase().includes(q)) suggestions.set(`loc:${p.location.toLowerCase()}`, { label: p.location, type: 'Lokalizacja', value: p.location });
-    if (p.category && p.category.toLowerCase().includes(q)) suggestions.set(`cat:${p.category.toLowerCase()}`, { label: p.category, type: 'Kategoria', value: p.category });
-  }
-  for (const l of state.locations) {
-    if (l.name.toLowerCase().includes(q)) suggestions.set(`loc:${l.name.toLowerCase()}`, { label: l.name, type: 'Lokalizacja', value: l.name });
+    if (!name) continue;
+    const key = name.toLowerCase();
+    const variant = (p.variant || '').trim();
+    const loc = (p.location || '').trim();
+    const barcode = (p.barcode || '').trim();
+
+    if (query) {
+      const hay = `${name} ${variant} ${loc} ${barcode}`.toLowerCase();
+      if (!hay.includes(query)) continue;
+    }
+
+    if (!uniqueMap.has(key)) {
+      uniqueMap.set(key, { name, count: 0, totalQty: 0, unit: p.unit || 'szt', variants: new Set() });
+    }
+    const entry = uniqueMap.get(key);
+    entry.count++;
+    entry.totalQty += Number(p.quantity) || 0;
+    if (variant) entry.variants.add(variant);
   }
 
-  const list = Array.from(suggestions.values()).slice(0, 8);
+  const list = Array.from(uniqueMap.values())
+    .sort((a, b) => a.name.localeCompare(b.name, 'pl'))
+    .slice(0, 12);
+
   if (list.length === 0) {
     box.classList.add('hidden');
     return;
   }
 
-  box.innerHTML = list.map(s => `
-    <button type="button" onmousedown="pickSuggestion('${s.value.replace(/'/g, "\\'")}')"
-      class="w-full text-left px-3 py-2 hover:bg-emerald-50 flex justify-between items-center text-sm">
-      <span class="truncate font-medium text-slate-700">${escapeHtml(s.label)}</span>
-      <span class="text-[10px] uppercase tracking-wide text-slate-400 bg-slate-100 px-1.5 py-0.5 rounded ml-2 shrink-0">${s.type}</span>
-    </button>
-  `).join('');
+  box.innerHTML = list.map(entry => {
+    const safeName = entry.name.replace(/'/g, "\\'");
+    const vars = Array.from(entry.variants).slice(0, 2).join(', ');
+    return `
+      <button type="button" onmousedown="pickSuggestion('${safeName}')"
+        class="w-full text-left px-3 py-2 hover:bg-emerald-50 flex items-center justify-between gap-2 text-sm">
+        <div class="truncate">
+          <span class="font-medium text-slate-800">${escapeHtml(entry.name)}</span>
+          ${vars ? `<span class="text-xs text-slate-400 ml-1.5">${escapeHtml(vars)}</span>` : ''}
+        </div>
+        <span class="text-xs text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded shrink-0">
+          ${Number(entry.totalQty.toFixed(2))} ${escapeHtml(entry.unit)}
+        </span>
+      </button>
+    `;
+  }).join('');
+
   box.classList.remove('hidden');
 }
 
-export function pickSuggestion(val) {
-  document.getElementById('searchInput').value = val;
+export function pickSuggestion(name) {
+  const input = document.getElementById('searchInput');
+  input.value = name;
   document.getElementById('clearSearchBtn').classList.remove('hidden');
   hideSuggestions();
+  state.expandedGroups.add(name.toLowerCase());
   render();
 }
 
@@ -65,89 +91,52 @@ export function clearSearch() {
 export function onNameInput() {
   const input = document.getElementById('name');
   const box = document.getElementById('nameSuggestions');
-  if (!input || !box) return;
+  const query = input.value.trim().toLowerCase();
 
-  const q = input.value.trim().toLowerCase();
-  if (q.length === 0) {
-    box.classList.add('hidden');
-    return;
-  }
-
-  const uniqueMap = new Map();
+  const map = new Map();
   for (const p of state.products) {
     const name = (p.name || '').trim();
     if (!name) continue;
     const key = name.toLowerCase();
-    if (!key.includes(q)) continue;
-    if (!uniqueMap.has(key)) {
-      uniqueMap.set(key, p);
-    }
+    if (query && !key.includes(query)) continue;
+    if (!map.has(key)) map.set(key, name);
   }
 
-  const list = Array.from(uniqueMap.values())
-    .sort((a, b) => {
-      const aStarts = a.name.toLowerCase().startsWith(q);
-      const bStarts = b.name.toLowerCase().startsWith(q);
-      if (aStarts !== bStarts) return aStarts ? -1 : 1;
-      return a.name.localeCompare(b.name, 'pl');
-    })
-    .slice(0, 8);
+  const list = Array.from(map.values())
+    .sort((a, b) => a.localeCompare(b, 'pl'))
+    .slice(0, 10);
 
   if (list.length === 0) {
     box.classList.add('hidden');
     return;
   }
 
-  box.innerHTML = list.map(p => {
-    const pJson = escapeHtml(JSON.stringify({
-      name: p.name || '',
-      category: p.category || '',
-      location: p.location || '',
-      unit: p.unit || 'szt',
-      minStock: p.minStock ?? 1,
-      barcode: p.barcode || ''
-    }));
-    const meta = [p.category, p.location].filter(Boolean).join(' • ');
+  box.innerHTML = list.map(name => {
+    const safe = name.replace(/'/g, "\\'");
     return `
-      <button type="button" onmousedown='pickNameSuggestion(${pJson})'
-        class="w-full text-left px-3 py-2 hover:bg-emerald-50 flex justify-between items-center gap-2 text-sm">
-        <span class="truncate font-medium text-slate-800">${escapeHtml(p.name)}</span>
-        ${meta ? `<span class="text-[10px] text-slate-400 truncate max-w-[45%]">${escapeHtml(meta)}</span>` : ''}
+      <button type="button" onmousedown="pickNameSuggestion('${safe}')"
+        class="w-full text-left px-3 py-2 hover:bg-emerald-50 text-sm text-slate-800 truncate">
+        ${escapeHtml(name)}
       </button>
     `;
   }).join('');
-
   box.classList.remove('hidden');
 }
 
-export function pickNameSuggestion(p) {
-  document.getElementById('name').value = p.name || '';
-  if (p.category) document.getElementById('category').value = p.category;
-  if (p.location) document.getElementById('location').value = p.location;
-  if (p.unit) document.getElementById('unit').value = p.unit;
-  if (p.minStock !== undefined && p.minStock !== '') {
-    document.getElementById('minStock').value = p.minStock;
-  }
-  const barcodeEl = document.getElementById('barcode');
-  if (barcodeEl && !barcodeEl.value.trim() && p.barcode) {
-    barcodeEl.value = p.barcode;
-  }
+export function pickNameSuggestion(val) {
+  document.getElementById('name').value = val;
   hideNameSuggestions();
 }
 
 export function hideNameSuggestions() {
-  const box = document.getElementById('nameSuggestions');
-  if (box) box.classList.add('hidden');
+  document.getElementById('nameSuggestions').classList.add('hidden');
 }
 
 export function onVariantInput() {
-  const variantInput = document.getElementById('variant');
-  const nameInput = document.getElementById('name');
+  const input = document.getElementById('variant');
   const box = document.getElementById('variantSuggestions');
-  if (!variantInput || !box) return;
-
-  const productName = (nameInput?.value || '').trim().toLowerCase();
-  const q = variantInput.value.trim().toLowerCase();
+  const productName = document.getElementById('name').value.trim().toLowerCase();
+  const q = input.value.trim().toLowerCase();
 
   const sameProductVariants = new Map();
   const otherVariants = new Map();
@@ -193,25 +182,30 @@ export function pickVariantSuggestion(val) {
 }
 
 export function hideVariantSuggestions() {
-  const box = document.getElementById('variantSuggestions');
-  if (box) box.classList.add('hidden');
+  document.getElementById('variantSuggestions').classList.add('hidden');
 }
 
 export function toggleLocationFilter(locName) {
-  if (state.selectedLocations.has(locName)) state.selectedLocations.delete(locName);
-  else state.selectedLocations.add(locName);
+  const key = locName.toLowerCase();
+  if (state.selectedLocationFilters.has(key)) {
+    state.selectedLocationFilters.delete(key);
+  } else {
+    state.selectedLocationFilters.add(key);
+  }
   renderLocationFilters();
   render();
 }
 
 export function clearLocationFilters() {
-  state.selectedLocations.clear();
+  state.selectedLocationFilters.clear();
   renderLocationFilters();
   render();
 }
 
 export function renderLocationFilters() {
   const container = document.getElementById('locationFilters');
+  if (!container) return;
+
   const allLocNames = new Set(state.locations.map(l => l.name));
   state.products.forEach(p => { if (p.location) allLocNames.add(p.location); });
   const sorted = Array.from(allLocNames).sort((a, b) => a.localeCompare(b, 'pl'));
@@ -221,33 +215,38 @@ export function renderLocationFilters() {
     return;
   }
 
-  const allBtn = `
+  const allActive = state.selectedLocationFilters.size === 0;
+  let html = `
     <button type="button" onclick="clearLocationFilters()"
-      class="shrink-0 px-2.5 py-1 rounded-full text-xs font-semibold border transition ${state.selectedLocations.size === 0 ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm' : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'}">
+      class="px-2.5 py-1 rounded-full text-xs font-semibold shrink-0 border transition ${allActive ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'}">
       Wszystkie
-    </button>`;
+    </button>
+  `;
 
-  const btns = sorted.map(loc => {
-    const active = state.selectedLocations.has(loc);
+  html += sorted.map(loc => {
+    const isActive = state.selectedLocationFilters.has(loc.toLowerCase());
     const safe = loc.replace(/'/g, "\\'");
     return `
       <button type="button" onclick="toggleLocationFilter('${safe}')"
-        class="shrink-0 px-2.5 py-1 rounded-full text-xs font-semibold border transition ${active ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm' : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'}">
-        <i class="fa-solid fa-location-dot mr-1 ${active ? 'text-emerald-100' : 'text-slate-400'}"></i>${escapeHtml(loc)}
-      </button>`;
+        class="px-2.5 py-1 rounded-full text-xs font-semibold shrink-0 border transition ${isActive ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'}">
+        <i class="fa-solid fa-location-dot mr-1 text-[10px] ${isActive ? 'text-emerald-100' : 'text-slate-400'}"></i>${escapeHtml(loc)}
+      </button>
+    `;
   }).join('');
 
-  container.innerHTML = allBtn + btns;
+  container.innerHTML = html;
 }
 
 export function switchTab(tab) {
   state.currentTab = tab;
-  document.getElementById('tab-inventory').className = tab === 'inventory'
-    ? "flex-1 py-2 rounded-lg font-semibold bg-emerald-600 text-white shadow text-sm sm:text-base"
-    : "flex-1 py-2 rounded-lg font-semibold bg-white text-slate-700 shadow text-sm sm:text-base";
-  document.getElementById('tab-shopping').className = tab === 'shopping'
-    ? "flex-1 py-2 rounded-lg font-semibold bg-emerald-600 text-white shadow text-sm sm:text-base"
-    : "flex-1 py-2 rounded-lg font-semibold bg-white text-slate-700 shadow text-sm sm:text-base";
+  const activeCls = "flex-1 py-2 rounded-lg font-semibold bg-emerald-600 text-white shadow text-xs sm:text-sm";
+  const idleCls = "flex-1 py-2 rounded-lg font-semibold bg-white text-slate-700 shadow text-xs sm:text-sm";
+
+  document.getElementById('tab-inventory').className = tab === 'inventory' ? activeCls : idleCls;
+  document.getElementById('tab-shopping').className = tab === 'shopping' ? activeCls : idleCls;
+  document.getElementById('tab-archive').className = tab === 'archive' ? activeCls : idleCls;
+
+  document.getElementById('locationFiltersWrap').classList.toggle('hidden', tab === 'archive');
   render();
 }
 
@@ -257,41 +256,58 @@ export function toggleGroup(key) {
   render();
 }
 
-function buildShoppingListText() {
-  if (state.lastShoppingGroups.length === 0) return "";
-  const todayStr = new Date().toLocaleDateString('pl-PL');
-  const lines = [`Lista zakupów (${todayStr}):`, ""];
-  for (const g of state.lastShoppingGroups) {
-    const variantInfo = g.variants.length ? ` (${g.variants.join(', ')})` : '';
-    const unitStr = g.sameUnit ? ` ${g.unit}` : '';
-    const missing = g.maxMinStock > g.totalQty ? ` — dokup min. ${Number((g.maxMinStock - g.totalQty).toFixed(2))}${unitStr}` : '';
-    lines.push(`• ${g.name}${variantInfo} [stan: ${g.totalQty}${unitStr} / min: ${g.maxMinStock}${unitStr}]${missing}`);
-    lines.push(""); // dodatkowy odstęp (enter) między pozycjami
+function getShoppingItemsToBuy() {
+  const byName = new Map();
+  for (const p of state.products) {
+    const k = (p.name || 'Bez nazwy').trim().toLowerCase();
+    if (!byName.has(k)) byName.set(k, []);
+    byName.get(k).push(p);
   }
-  return lines.join('\n').trimEnd();
+  const toBuy = [];
+  for (const items of byName.values()) {
+    const totalQty = items.reduce((s, x) => s + (Number(x.quantity) || 0), 0);
+    const maxMinStock = Math.max(...items.map(x => Number(x.minStock) || 0));
+    if (totalQty <= maxMinStock) {
+      toBuy.push({
+        name: items[0].name || 'Bez nazwy',
+        unit: items[0].unit || 'szt',
+        totalQty,
+        maxMinStock
+      });
+    }
+  }
+  return toBuy.sort((a, b) => a.name.localeCompare(b.name, 'pl'));
 }
 
-function showCopyFeedback(msg) {
-  const el = document.getElementById('copyFeedback');
-  el.innerHTML = `<i class="fa-solid fa-check text-emerald-600 mr-1"></i>${msg}`;
-  setTimeout(() => { el.innerHTML = `<i class="fa-solid fa-basket-shopping mr-1"></i>Gotowe do wysłania`; }, 2500);
+function buildShoppingListText() {
+  const items = getShoppingItemsToBuy();
+  if (items.length === 0) return '';
+  const lines = items.map(it => {
+    const need = Math.max(1, Math.ceil((it.maxMinStock + 1) - it.totalQty));
+    return `- ${it.name} (stan: ${Number(it.totalQty.toFixed(2))} ${it.unit}, warto dokupić: ~${need} ${it.unit})`;
+  });
+  return `Lista zakupów (${new Date().toLocaleDateString('pl-PL')}):\n${lines.join('\n')}`;
 }
 
 export async function copyShoppingList() {
   const text = buildShoppingListText();
   if (!text) return;
+  const feedback = document.getElementById('copyFeedback');
   try {
     await navigator.clipboard.writeText(text);
-    showCopyFeedback("Skopiowano do schowka!");
+    feedback.innerHTML = `<i class="fa-solid fa-check mr-1 text-emerald-600"></i>Skopiowano do schowka!`;
   } catch {
     const ta = document.createElement('textarea');
     ta.value = text;
     document.body.appendChild(ta);
     ta.select();
     document.execCommand('copy');
-    document.body.removeChild(ta);
-    showCopyFeedback("Skopiowano do schowka!");
+    ta.remove();
+    feedback.innerHTML = `<i class="fa-solid fa-check mr-1 text-emerald-600"></i>Skopiowano do schowka!`;
   }
+  setTimeout(() => {
+    feedback.innerHTML = `<i class="fa-solid fa-basket-shopping mr-1"></i>Gotowe do wysłania`;
+  }, 2500);
 }
 
 export async function shareShoppingList() {
@@ -300,43 +316,121 @@ export async function shareShoppingList() {
   if (navigator.share) {
     try {
       await navigator.share({ title: 'Lista zakupów', text });
-      return;
-    } catch (err) {
-      if (err.name === 'AbortError') return;
-    }
+    } catch {}
+  } else {
+    copyShoppingList();
   }
-  copyShoppingList();
 }
 
 export function adjustModalQty(delta) {
   const input = document.getElementById('quantity');
-  const val = parseFloat(input.value) || 0;
-  input.value = Math.max(0, Number((val + delta).toFixed(2)));
+  const current = Number(input.value) || 0;
+  input.value = Math.max(0, Number((current + delta).toFixed(2)));
 }
 
 export async function changeQty(id, delta) {
-  await runTransaction(ref(db, `products/${id}/quantity`), (currentQty) => {
-    const next = (Number(currentQty) || 0) + delta;
-    return next < 0 ? 0 : Number(next.toFixed(2));
+  const p = state.products.find(x => x.id === id);
+  if (!p) return;
+  const newQty = Math.max(0, Number(((Number(p.quantity) || 0) + delta).toFixed(2)));
+  await update(ref(db, `products/${id}`), { quantity: newQty });
+}
+
+// Zapis produktu do archiwum
+async function archiveProductData(productObj, qtyRemoved, reason = 'deleted') {
+  const { id, ...rest } = productObj;
+  await push(ref(db, 'archive'), {
+    ...rest,
+    quantity: Number(qtyRemoved.toFixed(2)),
+    archivedDate: new Date().toISOString().split('T')[0],
+    archivedAt: Date.now(),
+    reason // 'used' | 'deleted'
   });
 }
 
+// Przycisk "Otwieram" -> wyciąga 1 sztukę i oznacza jako otwarte
+export async function openOneProduct(id) {
+  const p = state.products.find(x => x.id === id);
+  if (!p) return;
+  const currentQty = Number(p.quantity) || 0;
+  if (currentQty <= 0) return;
+  const todayStr = new Date().toISOString().split('T')[0];
+
+  if (currentQty <= 1) {
+    await update(ref(db, `products/${id}`), {
+      opened: true,
+      openedDate: todayStr
+    });
+  } else {
+    const newQty = Number((currentQty - 1).toFixed(2));
+    await update(ref(db, `products/${id}`), { quantity: newQty });
+    const { id: _id, ...rest } = p;
+    await push(ref(db, 'products'), {
+      ...rest,
+      quantity: 1,
+      opened: true,
+      openedDate: todayStr
+    });
+  }
+}
+
+// Przycisk "Zużyte" -> wyciąga 1 sztukę i usuwa z magazynu (przenosi do archiwum)
+export async function consumeOneProduct(id) {
+  const p = state.products.find(x => x.id === id);
+  if (!p) return;
+  const currentQty = Number(p.quantity) || 0;
+  if (currentQty <= 0) return;
+
+  const removedQty = Math.min(1, currentQty);
+  await archiveProductData(p, removedQty, 'used');
+
+  const newQty = Number((currentQty - 1).toFixed(2));
+  if (newQty <= 0) {
+    await remove(ref(db, `products/${id}`));
+  } else {
+    await update(ref(db, `products/${id}`), { quantity: newQty });
+  }
+}
+
+// Usunięcie całej partii -> przenosi do archiwum
 export async function deleteProduct(id) {
-  if (confirm("Usunąć tę partię produktu z magazynu?")) {
+  const p = state.products.find(x => x.id === id);
+  if (!p) return;
+  if (confirm(`Usunąć tę partię „${p.name}” z magazynu? (Trafi do archiwum)`)) {
+    await archiveProductData(p, Number(p.quantity) || 0, 'deleted');
     await remove(ref(db, `products/${id}`));
   }
 }
 
+// Przywrócenie produktu z archiwum do magazynu
+export async function restoreFromArchive(archiveId) {
+  const a = state.archivedProducts.find(x => x.id === archiveId);
+  if (!a) return;
+  const { id, archivedDate, archivedAt, reason, ...productData } = a;
+  await push(ref(db, 'products'), {
+    ...productData,
+    quantity: Number(productData.quantity) || 1
+  });
+  await remove(ref(db, `archive/${archiveId}`));
+}
+
+// Trwałe usunięcie z archiwum
+export async function deleteFromArchive(archiveId) {
+  if (confirm('Trwale usunąć tę pozycję z archiwum?')) {
+    await remove(ref(db, `archive/${archiveId}`));
+  }
+}
+
 export function openModal() {
+  renderDictSelects();
   document.getElementById('productForm').reset();
   document.getElementById('editId').value = '';
-  document.getElementById('addedDate').value = new Date().toISOString().split('T')[0];
+  document.getElementById('modalTitle').textContent = 'Dodaj produkt';
   document.getElementById('offStatus').textContent = '';
   document.getElementById('expiryOcrStatus').classList.add('hidden');
-  document.getElementById('modalTitle').textContent = 'Dodaj produkt';
+  document.getElementById('expiryOcrPreview').classList.add('hidden');
+  document.getElementById('addedDate').value = new Date().toISOString().split('T')[0];
   hideNameSuggestions();
   hideVariantSuggestions();
-  renderDictSelects();
   document.getElementById('productModal').classList.remove('hidden');
 }
 
@@ -347,7 +441,9 @@ export function closeModal() {
   document.getElementById('productModal').classList.add('hidden');
 }
 
-export function editProduct(p) {
+export function editProduct(id) {
+  const p = state.products.find(x => x.id === id);
+  if (!p) return;
   openModal();
   document.getElementById('modalTitle').textContent = 'Edytuj partię';
   document.getElementById('editId').value = p.id;
@@ -363,9 +459,11 @@ export function editProduct(p) {
   document.getElementById('addedDate').value = p.addedDate || '';
 }
 
-export function duplicateProduct(p) {
+export function duplicateProduct(id) {
+  const p = state.products.find(x => x.id === id);
+  if (!p) return;
   openModal();
-  document.getElementById('modalTitle').textContent = `Nowa partia: ${p.name}`;
+  document.getElementById('modalTitle').textContent = 'Dodaj kolejną partię';
   document.getElementById('editId').value = '';
   document.getElementById('barcode').value = p.barcode || '';
   document.getElementById('name').value = p.name || '';
@@ -379,141 +477,232 @@ export function duplicateProduct(p) {
   document.getElementById('addedDate').value = new Date().toISOString().split('T')[0];
 }
 
-export function render() {
-  const q = document.getElementById('searchInput').value.toLowerCase();
-  const sortBy = document.getElementById('sortSelect').value;
-  const today = new Date().toISOString().split('T')[0];
-
-  const filteredProducts = state.selectedLocations.size > 0
-    ? state.products.filter(p => state.selectedLocations.has(p.location || ''))
-    : state.products;
-
-  const groupsMap = new Map();
-  for (const p of filteredProducts) {
-    const key = (p.name || 'Bez nazwy').trim().toLowerCase();
-    if (!groupsMap.has(key)) {
-      groupsMap.set(key, { key, name: (p.name || 'Bez nazwy').trim(), category: p.category || '', unit: p.unit || 'szt', items: [] });
-    }
-    const g = groupsMap.get(key);
-    g.items.push(p);
-    if (!g.category && p.category) g.category = p.category;
-  }
-
-  let allGroups = Array.from(groupsMap.values()).map(g => {
-    g.items.sort((a, b) => (a.expiryDate || '9999-12-31').localeCompare(b.expiryDate || '9999-12-31'));
-    g.totalQty = Number(g.items.reduce((sum, i) => sum + (Number(i.quantity) || 0), 0).toFixed(2));
-    g.maxMinStock = Math.max(...g.items.map(i => Number(i.minStock) || 0), 0);
-    g.isLow = g.totalQty <= g.maxMinStock;
-    g.earliestExpiry = g.items.find(i => i.expiryDate)?.expiryDate || '';
-    g.hasExpired = g.items.some(i => i.expiryDate && i.expiryDate < today && Number(i.quantity) > 0);
-    g.locations = [...new Set(g.items.map(i => i.location).filter(Boolean))];
-    g.variants = [...new Set(g.items.map(i => i.variant).filter(Boolean))];
-    g.sameUnit = new Set(g.items.map(i => i.unit || 'szt')).size === 1;
-    return g;
-  });
-
-  const shoppingGroups = allGroups.filter(g => g.isLow);
-  state.lastShoppingGroups = shoppingGroups;
-  document.getElementById('count-all').textContent = allGroups.length;
-  document.getElementById('count-shop').textContent = shoppingGroups.length;
-  document.getElementById('shoppingActions').classList.toggle('hidden', !(state.currentTab === 'shopping' && shoppingGroups.length > 0));
-
-  let list = state.currentTab === 'shopping' ? shoppingGroups : allGroups;
-  if (q) {
-    list = list.filter(g =>
-      g.name.toLowerCase().includes(q) || g.category.toLowerCase().includes(q) ||
-      g.items.some(i => (i.variant || '').toLowerCase().includes(q) || (i.location || '').toLowerCase().includes(q) || (i.barcode || '').includes(q))
+function renderArchiveView(container, query) {
+  let list = [...state.archivedProducts];
+  if (query) {
+    list = list.filter(p =>
+      (p.name || '').toLowerCase().includes(query) ||
+      (p.variant || '').toLowerCase().includes(query) ||
+      (p.location || '').toLowerCase().includes(query) ||
+      (p.barcode || '').toLowerCase().includes(query)
     );
   }
+  list.sort((a, b) => (b.archivedAt || 0) - (a.archivedAt || 0));
 
-  list.sort((a, b) => {
-    if (sortBy === 'name') return a.name.localeCompare(b.name, 'pl');
-    if (sortBy === 'location') {
-      const cmp = (a.locations[0] || 'zzz').localeCompare(b.locations[0] || 'zzz', 'pl');
-      return cmp !== 0 ? cmp : a.name.localeCompare(b.name, 'pl');
-    }
-    return (a.earliestExpiry || '9999-12-31').localeCompare(b.earliestExpiry || '9999-12-31');
-  });
-
-  const container = document.getElementById('productList');
   if (list.length === 0) {
-    container.innerHTML = `<div class="text-center text-slate-400 py-10">Brak produktów w tym widoku.</div>`;
+    container.innerHTML = `<div class="bg-white p-8 rounded-xl text-center text-slate-400 shadow">Archiwum jest puste.</div>`;
     return;
   }
 
-  container.innerHTML = list.map(g => {
-    const isExpanded = state.expandedGroups.has(g.key) || !!q;
-    const borderClass = g.hasExpired ? 'border-l-4 border-red-600' : (g.isLow ? 'border-l-4 border-amber-500' : 'border-l-4 border-emerald-500');
-    const safeKey = g.key.replace(/'/g, "\\'");
-    const firstItemJson = escapeHtml(JSON.stringify(g.items[0]));
-    const qtyBadge = g.sameUnit
-      ? `<div class="text-lg font-bold text-slate-800 leading-none">${g.totalQty} <span class="text-xs font-medium text-slate-500">${escapeHtml(g.unit)}</span></div>`
-      : `<div class="text-xs font-bold text-slate-700">${g.items.length} partii</div>`;
+  container.innerHTML = list.map(p => {
+    const reasonBadge = p.reason === 'used'
+      ? `<span class="text-[11px] bg-emerald-100 text-emerald-700 px-1.5 py-0.5 rounded font-semibold">Zużyte</span>`
+      : `<span class="text-[11px] bg-slate-200 text-slate-700 px-1.5 py-0.5 rounded font-semibold">Usunięte</span>`;
 
     return `
-      <div class="bg-white rounded-xl shadow-sm ${borderClass} overflow-hidden">
-        <div onclick="toggleGroup('${safeKey}')" class="p-3.5 cursor-pointer hover:bg-slate-50 transition flex justify-between items-center gap-3">
-          <div class="flex-1 min-w-0">
-            <div class="flex items-center gap-1.5 flex-wrap">
-              <i class="fa-solid ${isExpanded ? 'fa-chevron-down' : 'fa-chevron-right'} text-slate-400 text-xs mr-1"></i>
-              <h3 class="font-bold text-slate-800 text-base truncate">${escapeHtml(g.name)}</h3>
-              ${g.category ? `<span class="text-[11px] bg-slate-100 text-slate-600 px-2 py-0.5 rounded-full">${escapeHtml(g.category)}</span>` : ''}
-              ${g.items.length > 1 ? `<span class="text-[11px] bg-indigo-50 text-indigo-700 font-semibold px-2 py-0.5 rounded-full">${g.items.length} partie</span>` : ''}
-              ${g.hasExpired ? `<span class="text-[11px] bg-red-100 text-red-700 px-2 py-0.5 rounded-full font-semibold">Przeterminowane</span>` : ''}
-              ${g.isLow ? `<span class="text-[11px] bg-amber-100 text-amber-800 px-2 py-0.5 rounded-full font-semibold">Dokup</span>` : ''}
-            </div>
-            <div class="text-xs text-slate-500 mt-1 flex flex-wrap gap-x-3 gap-y-0.5">
-              ${g.variants.length ? `<span><i class="fa-solid fa-tags mr-1 text-blue-500"></i>${g.variants.map(escapeHtml).join(', ')}</span>` : ''}
-              <span><i class="fa-solid fa-location-dot mr-1"></i>${g.locations.length ? g.locations.map(escapeHtml).join(', ') : 'Brak'}</span>
-              <span><i class="fa-regular fa-calendar mr-1"></i>Najbliższa: <b>${escapeHtml(g.earliestExpiry || '—')}</b></span>
-            </div>
+      <div class="bg-white rounded-xl p-3.5 shadow border border-slate-200 flex items-center justify-between gap-2">
+        <div class="min-w-0">
+          <div class="flex flex-wrap items-center gap-1.5">
+            <span class="font-bold text-slate-800">${escapeHtml(p.name || 'Bez nazwy')}</span>
+            ${p.variant ? `<span class="text-xs bg-indigo-50 text-indigo-700 px-1.5 py-0.5 rounded font-medium">${escapeHtml(p.variant)}</span>` : ''}
+            ${reasonBadge}
           </div>
-          <div class="text-right shrink-0">
-            ${qtyBadge}
-            <div class="text-[10px] text-slate-400 mt-0.5">min: ${g.maxMinStock}</div>
+          <div class="text-xs text-slate-500 flex flex-wrap gap-x-3 gap-y-0.5 mt-1">
+            <span><i class="fa-solid fa-box mr-1"></i>${Number((Number(p.quantity) || 0).toFixed(2))} ${escapeHtml(p.unit || 'szt')}</span>
+            ${p.location ? `<span><i class="fa-solid fa-location-dot mr-1"></i>${escapeHtml(p.location)}</span>` : ''}
+            <span><i class="fa-solid fa-clock-rotate-left mr-1"></i>${escapeHtml(p.archivedDate || '')}</span>
           </div>
         </div>
+        <div class="flex items-center gap-1.5 shrink-0">
+          <button onclick="restoreFromArchive('${p.id}')" class="bg-emerald-100 hover:bg-emerald-200 text-emerald-800 px-2.5 py-1.5 rounded-lg text-xs font-semibold" title="Przywróć do magazynu">
+            <i class="fa-solid fa-rotate-left mr-1"></i>Przywróć
+          </button>
+          <button onclick="deleteFromArchive('${p.id}')" class="text-slate-400 hover:text-red-600 p-1.5" title="Usuń trwale">
+            <i class="fa-solid fa-trash"></i>
+          </button>
+        </div>
+      </div>
+    `;
+  }).join('');
+}
 
-        ${isExpanded ? `
-          <div class="border-t border-slate-100 bg-slate-50/70 divide-y divide-slate-200/70">
-            ${g.items.map(p => {
-              const isExp = p.expiryDate && p.expiryDate < today && Number(p.quantity) > 0;
-              const pJson = escapeHtml(JSON.stringify(p));
-              return `
-                <div class="px-3.5 py-2.5 flex justify-between items-center gap-2 text-sm">
-                  <div class="flex-1 min-w-0">
-                    <div class="flex items-center gap-1.5 flex-wrap">
-                      <span class="font-semibold text-slate-700">
-                        ${p.variant ? `<span class="bg-blue-100 text-blue-800 text-xs px-2 py-0.5 rounded-full mr-1">${escapeHtml(p.variant)}</span>` : '<span class="text-slate-500 text-xs italic">Standard</span>'}
-                      </span>
-                      ${isExp ? `<span class="text-[10px] bg-red-100 text-red-700 px-1.5 py-0.5 rounded font-semibold">Po terminie</span>` : ''}
-                    </div>
-                    <div class="text-[11px] text-slate-500 mt-0.5 flex flex-wrap gap-x-2.5 gap-y-0.5">
-                      <span><i class="fa-solid fa-location-dot mr-1"></i>${escapeHtml(p.location || 'Brak')}</span>
-                      <span><i class="fa-regular fa-calendar mr-1"></i><b>${escapeHtml(p.expiryDate || '—')}</b></span>
-                      ${p.barcode ? `<span class="text-[10px] text-slate-400 font-mono"><i class="fa-solid fa-barcode mr-1"></i>${escapeHtml(p.barcode)}</span>` : ''}
-                    </div>
-                  </div>
-                  <div class="flex items-center gap-1">
-                    <button onclick="event.stopPropagation(); changeQty('${p.id}', -1)" class="w-7 h-7 rounded bg-white border border-slate-300 hover:bg-slate-100 font-bold">-</button>
-                    <div class="text-center min-w-[40px]">
-                      <div class="font-bold text-xs">${p.quantity}</div>
-                      <div class="text-[10px] text-slate-500">${escapeHtml(p.unit || 'szt')}</div>
-                    </div>
-                    <button onclick="event.stopPropagation(); changeQty('${p.id}', 1)" class="w-7 h-7 rounded bg-white border border-slate-300 hover:bg-slate-100 font-bold">+</button>
-                  </div>
-                  <div class="flex items-center gap-1">
-                    <button onclick='event.stopPropagation(); editProduct(${pJson})' class="text-blue-600 text-xs p-1" title="Edytuj"><i class="fa-solid fa-pen"></i></button>
-                    <button onclick="event.stopPropagation(); deleteProduct('${p.id}')" class="text-red-500 text-xs p-1" title="Usuń"><i class="fa-solid fa-trash"></i></button>
-                  </div>
-                </div>`;
-            }).join('')}
-            <div class="px-3.5 py-2 flex justify-end">
-              <button onclick='event.stopPropagation(); duplicateProduct(${firstItemJson})' class="text-xs font-semibold text-emerald-700 hover:text-emerald-900 bg-emerald-50 hover:bg-emerald-100 px-3 py-1 rounded-lg border border-emerald-200">
-                <i class="fa-solid fa-plus mr-1"></i>Dodaj kolejną partię / wariant
+export function render() {
+  const query = document.getElementById('searchInput').value.toLowerCase().trim();
+  const sortBy = document.getElementById('sortSelect').value;
+
+  const shoppingItems = getShoppingItemsToBuy();
+  const byNameAll = new Map();
+  for (const p of state.products) {
+    const k = (p.name || 'Bez nazwy').trim().toLowerCase();
+    if (!byNameAll.has(k)) byNameAll.set(k, []);
+    byNameAll.get(k).push(p);
+  }
+
+  document.getElementById('count-all').textContent = byNameAll.size;
+  document.getElementById('count-shop').textContent = shoppingItems.length;
+  const archiveCountEl = document.getElementById('count-archive');
+  if (archiveCountEl) archiveCountEl.textContent = state.archivedProducts.length;
+
+  const container = document.getElementById('productList');
+  document.getElementById('shoppingActions').classList.toggle(
+    'hidden',
+    !(state.currentTab === 'shopping' && shoppingItems.length > 0)
+  );
+
+  if (state.currentTab === 'archive') {
+    renderArchiveView(container, query);
+    return;
+  }
+
+  const groupsMap = new Map();
+  for (const p of state.products) {
+    const key = (p.name || 'Bez nazwy').trim().toLowerCase();
+    if (!groupsMap.has(key)) {
+      groupsMap.set(key, { key, name: p.name || 'Bez nazwy', items: [] });
+    }
+    groupsMap.get(key).items.push(p);
+  }
+
+  let groups = Array.from(groupsMap.values()).map(g => {
+    g.items.sort((a, b) => {
+      if (!a.expiryDate && !b.expiryDate) return 0;
+      if (!a.expiryDate) return 1;
+      if (!b.expiryDate) return -1;
+      return a.expiryDate.localeCompare(b.expiryDate);
+    });
+
+    const totalQty = g.items.reduce((s, x) => s + (Number(x.quantity) || 0), 0);
+    const maxMinStock = Math.max(...g.items.map(x => Number(x.minStock) || 0));
+    const unit = g.items[0].unit || 'szt';
+    const earliestExpiry = g.items.find(x => x.expiryDate)?.expiryDate || '';
+    const uniqueLocations = [...new Set(g.items.map(x => x.location).filter(Boolean))];
+    const uniqueVariants = [...new Set(g.items.map(x => x.variant).filter(Boolean))];
+    const openedCount = g.items.filter(x => x.opened).length;
+    const isLow = totalQty <= maxMinStock;
+
+    return { ...g, totalQty, maxMinStock, unit, earliestExpiry, uniqueLocations, uniqueVariants, openedCount, isLow };
+  });
+
+  if (state.currentTab === 'shopping') groups = groups.filter(g => g.isLow);
+
+  if (state.selectedLocationFilters.size > 0) {
+    groups = groups.filter(g =>
+      g.items.some(p => p.location && state.selectedLocationFilters.has(p.location.toLowerCase()))
+    );
+  }
+
+  if (query) {
+    groups = groups.filter(g =>
+      g.name.toLowerCase().includes(query) ||
+      g.items.some(p =>
+        (p.variant || '').toLowerCase().includes(query) ||
+        (p.location || '').toLowerCase().includes(query) ||
+        (p.category || '').toLowerCase().includes(query) ||
+        (p.barcode || '').toLowerCase().includes(query)
+      )
+    );
+  }
+
+  groups.sort((a, b) => {
+    if (sortBy === 'name') return a.name.localeCompare(b.name, 'pl');
+    if (sortBy === 'location') {
+      const la = (a.uniqueLocations[0] || '').toLowerCase();
+      const lb = (b.uniqueLocations[0] || '').toLowerCase();
+      return la.localeCompare(lb, 'pl');
+    }
+    if (!a.earliestExpiry && !b.earliestExpiry) return 0;
+    if (!a.earliestExpiry) return 1;
+    if (!b.earliestExpiry) return -1;
+    return a.earliestExpiry.localeCompare(b.earliestExpiry);
+  });
+
+  if (groups.length === 0) {
+    container.innerHTML = `<div class="bg-white p-8 rounded-xl text-center text-slate-400 shadow">Brak produktów do wyświetlenia.</div>`;
+    return;
+  }
+
+  container.innerHTML = groups.map(g => {
+    const isExpanded = state.expandedGroups.has(g.key);
+    const earliestDiff = getDaysDiff(g.earliestExpiry);
+    const expiryBadge = formatExpiryBadge(g.earliestExpiry);
+    const safeKey = g.key.replace(/'/g, "\\'");
+
+    let borderColor = 'border-emerald-500';
+    if (earliestDiff !== null && earliestDiff < 0) borderColor = 'border-red-600';
+    else if (earliestDiff !== null && earliestDiff <= 7) borderColor = 'border-orange-400';
+    else if (g.isLow) borderColor = 'border-amber-400';
+
+    const itemsHtml = g.items.map(p => {
+      const b = formatExpiryBadge(p.expiryDate);
+      const isOpened = Boolean(p.opened);
+      return `
+        <div class="pt-2.5 mt-2.5 border-t border-slate-100 flex flex-col gap-2">
+          <div class="flex items-start justify-between gap-2">
+            <div class="min-w-0">
+              <div class="flex flex-wrap items-center gap-1.5">
+                ${p.variant ? `<span class="text-xs font-bold bg-indigo-50 text-indigo-700 px-1.5 py-0.5 rounded">${escapeHtml(p.variant)}</span>` : ''}
+                ${isOpened ? `<span class="text-[11px] font-bold bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded"><i class="fa-solid fa-box-open mr-1"></i>Otwarte${p.openedDate ? ` (${escapeHtml(p.openedDate)})` : ''}</span>` : ''}
+                ${p.location ? `<span class="text-xs text-slate-600"><i class="fa-solid fa-location-dot mr-1 text-slate-400"></i>${escapeHtml(p.location)}</span>` : ''}
+                ${p.category ? `<span class="text-[11px] text-slate-400">• ${escapeHtml(p.category)}</span>` : ''}
+              </div>
+              <div class="text-xs text-slate-500 flex flex-wrap items-center gap-x-3 gap-y-0.5 mt-1">
+                ${p.expiryDate ? `<span><i class="fa-regular fa-calendar mr-1"></i>${p.expiryDate}</span>` : '<span class="text-slate-400">Brak daty</span>'}
+                ${b}
+                ${p.barcode ? `<span class="font-mono text-[11px] text-slate-400"><i class="fa-solid fa-barcode mr-1"></i>${escapeHtml(p.barcode)}</span>` : ''}
+              </div>
+            </div>
+
+            <div class="flex items-center gap-1 shrink-0">
+              <button onclick="changeQty('${p.id}', -1)" class="w-7 h-7 bg-slate-200 hover:bg-slate-300 rounded-md font-bold text-sm">-</button>
+              <span class="min-w-[44px] text-center font-bold text-xs">${Number((Number(p.quantity) || 0).toFixed(2))} ${escapeHtml(p.unit || 'szt')}</span>
+              <button onclick="changeQty('${p.id}', 1)" class="w-7 h-7 bg-emerald-600 hover:bg-emerald-700 text-white rounded-md font-bold text-sm">+</button>
+            </div>
+          </div>
+
+          <div class="flex flex-wrap items-center justify-between gap-1.5">
+            <div class="flex gap-1.5">
+              ${!isOpened ? `
+                <button onclick="openOneProduct('${p.id}')" class="bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 px-2.5 py-1 rounded-lg text-[11px] font-semibold flex items-center gap-1">
+                  <i class="fa-solid fa-box-open"></i>Otwieram (1)
+                </button>
+              ` : ''}
+              <button onclick="consumeOneProduct('${p.id}')" class="bg-emerald-100 hover:bg-emerald-200 text-emerald-900 border border-emerald-300 px-2.5 py-1 rounded-lg text-[11px] font-semibold flex items-center gap-1">
+                <i class="fa-solid fa-check"></i>Zużyte (1)
               </button>
             </div>
-          </div>` : ''}
-      </div>`;
+            <div class="flex items-center gap-1.5">
+              <button onclick="duplicateProduct('${p.id}')" class="text-slate-400 hover:text-emerald-600 p-1 text-xs" title="Dodaj kolejną partię"><i class="fa-solid fa-copy"></i></button>
+              <button onclick="editProduct('${p.id}')" class="text-slate-400 hover:text-blue-600 p-1 text-xs" title="Edytuj"><i class="fa-solid fa-pen"></i></button>
+              <button onclick="deleteProduct('${p.id}')" class="text-slate-400 hover:text-red-600 p-1 text-xs" title="Usuń do archiwum"><i class="fa-solid fa-trash"></i></button>
+            </div>
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    return `
+      <div class="bg-white rounded-xl p-3.5 shadow border-l-4 ${borderColor}">
+        <div onclick="toggleGroup('${safeKey}')" class="cursor-pointer flex items-center justify-between gap-2">
+          <div class="min-w-0">
+            <div class="flex flex-wrap items-center gap-1.5">
+              <h3 class="font-bold text-base text-slate-800">${escapeHtml(g.name)}</h3>
+              <span class="text-xs font-bold bg-slate-100 text-slate-700 px-2 py-0.5 rounded-full">
+                ${Number(g.totalQty.toFixed(2))} ${escapeHtml(g.unit)}
+              </span>
+              ${g.openedCount > 0 ? `<span class="text-[11px] bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded font-semibold">Otwarte: ${g.openedCount}</span>` : ''}
+              ${g.isLow ? `<span class="text-[11px] bg-amber-100 text-amber-700 px-1.5 py-0.5 rounded font-semibold">Dokup</span>` : ''}
+            </div>
+            <div class="text-xs text-slate-500 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 mt-1">
+              <span>${g.items.length} ${g.items.length === 1 ? 'partia' : 'partie/i'}</span>
+              ${g.uniqueVariants.length > 0 ? `<span>• ${escapeHtml(g.uniqueVariants.join(', '))}</span>` : ''}
+              ${g.uniqueLocations.length > 0 ? `<span>• <i class="fa-solid fa-location-dot mr-0.5 text-slate-400"></i>${escapeHtml(g.uniqueLocations.join(', '))}</span>` : ''}
+              ${expiryBadge}
+            </div>
+          </div>
+          <i class="fa-solid fa-chevron-${isExpanded ? 'up' : 'down'} text-slate-400 shrink-0"></i>
+        </div>
+        ${isExpanded ? `<div class="mt-2">${itemsHtml}</div>` : ''}
+      </div>
+    `;
   }).join('');
 }
