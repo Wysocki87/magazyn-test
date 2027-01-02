@@ -429,6 +429,8 @@ export function openModal() {
   document.getElementById('expiryOcrStatus').classList.add('hidden');
   document.getElementById('expiryOcrPreview').classList.add('hidden');
   document.getElementById('addedDate').value = new Date().toISOString().split('T')[0];
+  const openedEl = document.getElementById('opened');
+  if (openedEl) openedEl.checked = false;
   hideNameSuggestions();
   hideVariantSuggestions();
   document.getElementById('productModal').classList.remove('hidden');
@@ -457,6 +459,8 @@ export function editProduct(id) {
   document.getElementById('minStock').value = p.minStock ?? 1;
   document.getElementById('expiryDate').value = p.expiryDate || '';
   document.getElementById('addedDate').value = p.addedDate || '';
+  const openedEl = document.getElementById('opened');
+  if (openedEl) openedEl.checked = Boolean(p.opened);
 }
 
 export function duplicateProduct(id) {
@@ -475,6 +479,8 @@ export function duplicateProduct(id) {
   document.getElementById('minStock').value = p.minStock ?? 1;
   document.getElementById('expiryDate').value = '';
   document.getElementById('addedDate').value = new Date().toISOString().split('T')[0];
+  const openedEl = document.getElementById('opened');
+  if (openedEl) openedEl.checked = false;
 }
 
 function renderArchiveView(container, query) {
